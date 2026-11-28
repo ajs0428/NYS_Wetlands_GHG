@@ -9,11 +9,7 @@ Geospatial data should be extracted using the 48 site locations and appended to 
 
 Modeling is done in R scripts or Quarto notebooks (.qmd)
 
-TBD: How to handle upscaling the model across the new production maps. Potentially, model upscaling scripts read geospatial map data from NYS_Wetlands_Prod and NYS_Wetlands_Data project folders above this project to use as the model predictors e.g.
-
-$$GHG ~ DEM + CHM + TWI$$
-
-Where DEM, CHM, and TWI are raster layer bands and model predictors.
+Upscaling (decided 2026-11-28) is by EPA Level III ecoregion: see [CH4 upscaling](#ch4-upscaling) below. Covariate models of the form $GHG \sim DEM + CHM + TWI$, predicted from raster bands in `NYS_Wetlands_Prod`/`NYS_Wetlands_Data`, were tested and are kept only as a possible sensitivity check (`CURRENT_RESULTS.md` §1).
 
 Climate data (ERA5-Land, PRISM normals) are extracted from Google Earth Engine in `Python_Code_Analysis/GHG_Climate_Extraction.ipynb`.
 
@@ -51,3 +47,74 @@ Modeling findings so far are summarized in `CURRENT_RESULTS.md`.
 
 
 
+
+## CH4 upscaling
+
+Decisions made 2026-11-28. Statewide CH4 is estimated by ecoregion as
+
+$$E_{eco} = \bar F_{eco} \times A_{eco} \times \text{season length}, \qquad A_{eco} = \sum_i P_i \cdot 1\,\text{m}^2$$
+
+where $\bar F_{eco}$ is the arithmetic mean daily flux for the ecoregion and $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
+
+### Steps and scripts
+
+| step | script | output |
+|---|---|---|
+| 1. Wetland area by HUC12 × ecoregion × NWI class × P bin, plus the same on the 267 labeled test patches | `R_Code_Analysis/GHG_Upscale_Area.R` (SLURM: `Shell_Scripts/submit_upscale_area.sh`) | `Data/Upscale/area_eco_huc12.csv`, `Data/Upscale/test_eco_patch.csv` |
+| 2. Ecoregion mean fluxes (hierarchical bootstrap) and totals for every scenario | `R_Code_Analysis/GHG_Upscale_CH4.qmd` | `Data/Upscale/ch4_totals_scenarios.csv`, `ch4_by_ecoregion_main.csv`, `ch4_flux_ecoregion.csv`, `wetland_area_ecoregion.csv`, `ch4_upscale_boot.rds` |
+| 3. Comparison with UpCH4 and WAD2M | `R_Code_Analysis/GHG_UpCH4_Compare.qmd` (to do) | |
+
+Step 1 records pixel counts and $\sum P$ for every combination, so expected area ($\sum P$), thresholded area (P ≥ 0.5), probability-band breakdowns and the exclusions below are all filters on its table. It checks exactly against `NYS_Wetlands_Prod/Analysis/area_crosstab_huc12.csv`: total, P ≥ 0.5 vs. WET, unmapped and per-NWI-class pixel counts all agree.
+
+### What counts as wetland
+
+Only **vegetated freshwater wetland**. All 48 chamber sites are vegetated freshwater wetlands (16 EM, 16 FO, 16 SS). Map pixels inside these NWI classes are excluded:
+- Estuarine and Marine Wetland, and Estuarine and Marine Deepwater. Salinity suppresses CH4, and no site is tidal.
+- Lake and Riverine (open water and deepwater).
+- Freshwater Pond (PUB, PAB, PUS: open water and submerged aquatic beds).
+
+Map pixels with no NWI polygon are kept, because the model finds wetland that NWI misses.
+
+### Ecoregion fluxes: hierarchical bootstrap, not a back-transformed model
+
+$\bar F_{eco}$ is estimated by a hierarchical bootstrap: resample sites within the ecoregion, then visits within each resampled site, and take the arithmetic mean. The reasons:
+- **A total needs the mean, not the median.** The modeling notebooks fit `log(CH4 + c)`. Back-transforming a log-scale prediction gives a median. Converting it to a mean multiplies by about exp(σ²/2) ≈ 3.1 (σ² = 2.28), which is very sensitive to σ² estimated from 12 sites per ecoregion, to non-constant variance, and to the shift c. The site-mean flux has median 0.21 and mean 0.79 mmol m⁻² h⁻¹, so the choice matters by a factor of about 3–4.
+- **Gamma or Tweedie GLMMs estimate the mean directly, but can't take the 4 negative site means without clamping them.** They would still estimate the between-ecoregion variance from only 4 ecoregions.
+- **Resampling follows the study design** (12 sites per sampled ecoregion, 2 visits per site) and gives a distribution to carry into the totals.
+- **Compute is not the reason.** An ecoregion-only model needs one number per ecoregion whichever estimator is used. The expensive step, summing the 1 m maps, is the same either way.
+
+### Unsampled ecoregions
+
+Five EPA ecoregions have no sites (North Central Appalachians, Erie Drift Plain, Atlantic Coastal Pine Barrens, Ridge and Valley, Northern Piedmont; 8.7% of NY land).
+- **Main estimate (random-effect logic):** sampled ecoregions use only their own sites, which is a design-based stratified estimate with no shrinkage. Unsampled ecoregions get a draw from the population of ecoregions, through a three-level bootstrap (ecoregion → site → visit over the 4 sampled ecoregions). This carries the between-ecoregion spread into their uncertainty. With 4 ecoregions the top level is coarse.
+- **Sensitivity 1:** each unsampled ecoregion takes its nearest sampled neighbor's flux (assignments to be confirmed with Level IV ecoregions).
+- **Sensitivity 2:** random-effect predictions (BLUPs) for every ecoregion, which shrink the sampled ones toward the grand mean (about 49%, ICC = 0.08).
+
+### Season and units
+
+Fluxes are in mmol CH4 m⁻² h⁻¹. Daily flux = × 16.04 mg mmol⁻¹ × 24 h (assumes no diel cycle; chambers were run in daytime). Nearly all visits were in Jun–Sep.
+- **Main season: Jun–Sep, 122 days.** Emissions outside the season are taken as 0, which makes annual totals a lower bound for the cold season.
+- **Sensitivity: May–Oct**, with May and October scaled down to reflect lower shoulder-month flux. UpCH4 puts May and October at about half the July–August rate in NY.
+
+### Wetland area definitions
+
+Step 1 totals after the exclusions (2026-11-28):
+
+| definition | role | vegetated wetland |
+|---|---|---|
+| $\sum P$ | main | 1.31 M ha |
+| $\sum P$ with P < 0.10 set to 0 | sensitivity (guards against over-counting) | 1.16 M ha |
+| P ≥ 0.5 (mapped extent) | conservative lower bound | 1.02 M ha |
+
+The mapped extent (P ≥ 0.5) is the right product for a map, but a biased estimator of total area. On the 267 test patches of the statewide map, it misses 1.25 M px of true wetland below 0.5 and includes 0.60 M px of upland above 0.5, so it undercounts. $\sum P$ is 0.93 of the true wetland area there, and P ≥ 0.5 is 0.90. 21% of statewide $\sum P$ comes from pixels with P < 0.25. The test patches were placed around wetlands, so they can't show that these low probabilities hold far from wetlands. That is the reason for the P < 0.10 sensitivity check. The unsampled ecoregions hold 9.8% of $\sum P$.
+
+### Uncertainty
+
+Monte Carlo over (a) bootstrap draws of each ecoregion's mean flux and (b) the map's area-correction ratio (true wetland area ÷ $\sum P$), bootstrapped over the labeled test patches by region. Calibration holds statewide (1.01) but ranges from 0.90 to 1.22 by region. The binomial variance $\sum P(1-P)$ is not used, because it assumes independent pixels and map errors are strongly spatially correlated.
+
+### Comparison with UpCH4
+
+`Data/OtherGHG/upch4_v04_m1_mgCH4m2day_Aw.nc` (UpCH4 v0.4, monthly 2001–2018, 0.25°, mg m⁻² d⁻¹ per grid-cell area, wetland extent from WAD2M) and `Data/WAD2M/WAD2M_Mean.tif` (mean wetland fraction, same grid).
+- **Like for like:** our Jun–Sep total is compared with UpCH4 summed over Jun–Sep. This doesn't depend on any winter assumption. UpCH4's cold-season share (about 22% Nov–Apr in NY) is reported next to our winter-zero annual total.
+- **Area vs. flux:** WAD2M gives UpCH4's NY wetland area. Dividing UpCH4 by it gives flux per m² of wetland, so any gap splits into how much wetland each side counts and how much CH4 each m² emits.
+- Both are summed with area weights over the NY polygon and over each ecoregion.
