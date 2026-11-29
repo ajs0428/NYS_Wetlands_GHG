@@ -1,0 +1,512 @@
+---
+title: "CH4 upscaling: comparison with UpCH4"
+subtitle: "Step 3: our ecoregion estimate vs. UpCH4 v0.4 / WAD2M, split into wetland area and flux per m²"
+date: today
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: show
+    code-tools: true
+    embed-resources: true
+    fig-width: 9
+    fig-height: 5
+execute:
+  warning: false
+  message: false
+---
+
+## Purpose and data
+
+This notebook compares the statewide estimate from `GHG_Upscale_CH4.qmd` with
+UpCH4. Decisions are in `README.md` ("CH4 upscaling").
+
+* **UpCH4 v0.4** (`Data/OtherGHG/upch4_v04_m1_mgCH4m2day_Aw.nc`; McNicol,
+  Fluet-Chouinard et al.). A random forest trained on 119 site-years of eddy
+  covariance CH4 from 43 freshwater wetland sites (FLUXNET-CH4). It covers
+  2001–2018, monthly, at 0.25°. `mean_ch4` is the mean of 500 bootstrap
+  predictions, in mg CH4 m⁻² d⁻¹ **per m² of grid cell** ("Aw": already
+  multiplied by the WAD2M wetland fraction). `sd_ch4` is their SD.
+* **WAD2M** (`Data/WAD2M/WAD2M_Mean.tif`): mean wetland area fraction on the
+  same grid, the extent UpCH4 used. UpCH4 used the monthly WAD2M, so dividing
+  by the mean fraction gives an approximate flux per m² of wetland.
+
+The comparison runs in three steps:
+
+1. **Like for like: Jun–Sep.** Our main season against UpCH4 summed over the
+   same months. Neither side needs a winter assumption.
+2. **Annual.** Our winter-zero totals against UpCH4's full year, which
+   includes its cold-season share.
+3. **Area × flux.** $E = A \times \bar F \times D$ on both sides, so the
+   ratio of totals splits exactly into an area ratio and a flux-per-m² ratio.
+   This is done statewide and by ecoregion, then checked directly on the
+   0.25° grid (wetland fraction) and at the 48 sites (flux).
+
+```{r setup}
+library(sf)
+library(terra)
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(patchwork)
+library(knitr)
+library(here)
+
+UPCH4_NC   <- here("Data/OtherGHG/upch4_v04_m1_mgCH4m2day_Aw.nc")
+WAD2M_TIF  <- here("Data/WAD2M/WAD2M_Mean.tif")
+ECO_GPKG   <- here("Data/Ecoregions/NY_ECO_L3_6347.gpkg")
+SITES_GPKG <- here("Data/GHG/NYDEC_GHG_Sites_EcoEPA_6347.gpkg")
+AREA_CSV   <- here("Data/Upscale/area_eco_huc12.csv")
+BOOT_RDS   <- here("Data/Upscale/ch4_upscale_boot.rds")
+SCEN_CSV   <- here("Data/Upscale/ch4_totals_scenarios.csv")
+HUC_GPKG   <- here("../NYS_Wetlands_Prod/Data/NY_HUCS/NY_Cluster_Zones_250_CROP_NAomit_6347.gpkg")
+OUT_DIR    <- here("Data/Upscale")
+
+KEEP_NWI <- c("none", "other", "fsw", "emw")
+MG_PER_MMOL <- 16.04
+source(here("R_Code_Analysis/upscale_daylength.R"))   # night flux = 0: daily = hourly x day length
+JJAS <- 6:9
+MIN_NY_COVER <- 0.5     # grid check: cells at least half inside NY land
+
+theme_set(
+  theme_minimal(base_size = 11) +
+    theme(panel.grid.minor = element_blank(),
+          panel.grid.major = element_line(color = "#e1e0d9", linewidth = 0.3),
+          plot.title.position = "plot", legend.position = "top")
+)
+```
+
+## 1. UpCH4 over New York
+
+Each 0.25° cell is weighted by the fraction of it that lies inside NY land
+(the union of the ecoregion polygons) or inside each ecoregion. This assumes
+UpCH4's wetland is spread evenly within a cell, which matters for cells that
+straddle the Great Lakes, the coast or the state border.
+
+UpCH4 has no missing values in Apr–Nov over NY. A few cells lack some
+Dec–Mar months in some years. For the climatology, each cell-month is the
+mean over the years with data.
+
+```{r upch4-load}
+up_all <- rast(UPCH4_NC, subds = "mean_ch4")
+sd_all <- rast(UPCH4_NC, subds = "sd_ch4")
+wad_all <- rast(WAD2M_TIF)
+crs(wad_all) <- crs(up_all)                        # both WGS84; the strings differ
+
+eco_poly <- st_read(ECO_GPKG, quiet = TRUE) |> st_make_valid()
+eco_ll <- eco_poly |> group_by(Ecoregion = US_L3NAME) |> summarise(.groups = "drop") |>
+  st_transform(4326)
+ny_ll <- st_union(eco_ll) |> st_sf(Ecoregion = "New York", geometry = _)
+
+box <- ext(vect(ny_ll)) + 0.5
+up <- crop(up_all, box)
+sdm <- crop(sd_all, box)
+wad <- crop(wad_all, box)
+stopifnot(compareGeom(up, wad))
+
+dates <- seq(as.Date("2001-01-01"), by = "month", length.out = nlyr(up))
+mon <- as.integer(format(dates, "%m"))
+yr <- as.integer(format(dates, "%Y"))
+ndays <- as.integer(format(seq(as.Date("2001-02-01"), by = "month", length.out = nlyr(up)) - 1, "%d"))
+cell_m2 <- cellSize(up[[1]], unit = "m")
+
+## cover fraction of each cell inside NY and inside each ecoregion
+## one geometry column name for both, so the ecoregion rows keep their shapes
+polys <- rbind(st_sf(Ecoregion = ny_ll$Ecoregion, geometry = st_geometry(ny_ll)),
+               st_sf(Ecoregion = eco_ll$Ecoregion, geometry = st_geometry(eco_ll)))
+stopifnot(!any(st_is_empty(polys)))
+cover <- rast(lapply(seq_len(nrow(polys)), \(i)
+  rasterize(vect(polys[i, ]), up[[1]], cover = TRUE, background = 0)))
+names(cover) <- polys$Ecoregion
+
+## climatology: mean flux per calendar month (na.rm over years), mg m-2 d-1 of cell
+clim <- tapp(up, mon, mean, na.rm = TRUE)
+names(clim) <- month.abb
+clim_sd <- tapp(sdm, mon, mean, na.rm = TRUE)
+
+days_clim <- c(31, 28.25, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+## Gg per calendar month in each polygon: sum(flux * cell area * cover) * days
+zone_month <- function(r) {
+  sapply(names(cover), \(p) sapply(seq_len(nlyr(r)), \(k)
+    global(r[[k]] * cell_m2 * cover[[p]], "sum", na.rm = TRUE)[1, 1])) * days_clim / 1e12
+}
+up_month <- zone_month(clim)          # 12 x polygons, Gg per month
+rownames(up_month) <- month.abb
+```
+
+```{r upch4-season}
+up_ny <- tibble(month = month.abb, Gg = up_month[, "New York"]) |>
+  mutate(share = Gg / sum(Gg))
+kable(up_ny, digits = 3, caption = "UpCH4 New York, monthly climatology 2001–2018 (Gg CH4)")
+
+up_jjas <- sum(up_month[JJAS, "New York"])
+up_ann <- sum(up_month[, "New York"])
+cat(sprintf("UpCH4 NY: Jun-Sep %.1f Gg, annual %.1f Gg; Jun-Sep = %.0f%%, Nov-Apr = %.0f%% of annual\n",
+            up_jjas, up_ann, 100 * up_jjas / up_ann,
+            100 * sum(up_month[c(11, 12, 1:4), "New York"]) / up_ann))
+```
+
+### Year-to-year range and model uncertainty
+
+Jun–Sep and annual totals are computed for each year, 2001–2018. `sd_ch4`
+summed over cells as if fully correlated gives an upper bound on the SD of the
+NY total. Summed as if independent, it gives a lower bound.
+
+```{r upch4-years}
+ny_w <- cell_m2 * cover[["New York"]]
+by_layer <- global(up * ny_w, "sum", na.rm = TRUE)[, 1] * ndays / 1e12
+up_year <- tibble(year = yr, month = mon, Gg = by_layer) |>
+  group_by(year) |>
+  summarise(JJAS = sum(Gg[month %in% JJAS]), annual = sum(Gg), .groups = "drop")
+
+sd_jjas_corr <- sum(sapply(JJAS, \(k) global(clim_sd[[k]] * ny_w, "sum", na.rm = TRUE)[1, 1] * days_clim[k])) / 1e12
+sd_jjas_ind <- sqrt(sum(sapply(JJAS, \(k)
+  global((clim_sd[[k]] * ny_w)^2, "sum", na.rm = TRUE)[1, 1] * days_clim[k]^2))) / 1e12
+
+cat(sprintf("Jun-Sep across years: %.1f-%.1f Gg (mean %.1f); annual %.1f-%.1f Gg\n",
+            min(up_year$JJAS), max(up_year$JJAS), mean(up_year$JJAS),
+            min(up_year$annual), max(up_year$annual)))
+cat(sprintf("Jun-Sep model SD: %.1f Gg if cells fully correlated, %.2f Gg if independent\n",
+            sd_jjas_corr, sd_jjas_ind))
+
+ggplot(up_year, aes(year, JJAS)) +
+  geom_line(color = "#2a78d6") + geom_point(color = "#2a78d6") +
+  labs(x = NULL, y = "Gg CH4, Jun–Sep", title = "UpCH4 New York, Jun–Sep total by year")
+```
+
+## 2. Totals: ours vs. UpCH4
+
+```{r ours}
+boot <- readRDS(BOOT_RDS)
+scen <- read.csv(SCEN_CSV)
+area_eco <- boot$area_eco
+pick <- \(m, a, s, d = "day") filter(scen, method == m, area == a, season == s, diel == d)
+ours_main <- pick("main", "sumP", "JJAS")
+ours_24h <- pick("main", "sumP", "JJAS", "24h")
+ours_mjjaso <- pick("main", "sumP", "MJJASO")
+ours_rng <- scen |> filter(season == "JJAS", diel == "day") |> summarise(lo = min(point), hi = max(point))
+
+cmp <- tribble(
+  ~comparison, ~ours, ~ours_lo, ~ours_hi, ~UpCH4, ~UpCH4_lo, ~UpCH4_hi,
+  "Jun–Sep (like for like)", ours_main$point, ours_main$lo, ours_main$hi,
+    up_jjas, min(up_year$JJAS), max(up_year$JJAS),
+  "Jun–Sep, ours with night = day (24 h)", ours_24h$point, ours_24h$lo, ours_24h$hi,
+    up_jjas, min(up_year$JJAS), max(up_year$JJAS),
+  "Annual: ours winter = 0, Jun–Sep only", ours_main$point, ours_main$lo, ours_main$hi,
+    up_ann, min(up_year$annual), max(up_year$annual),
+  "Annual: ours May–Oct, winter = 0", ours_mjjaso$point, ours_mjjaso$lo, ours_mjjaso$hi,
+    up_ann, min(up_year$annual), max(up_year$annual)
+) |> mutate(ratio = ours / UpCH4)
+kable(cmp, digits = 1,
+      caption = "Gg CH4. Ours: main estimate (night flux = 0 unless noted) with 95% bootstrap interval. UpCH4: 2001–2018 mean with min–max over years")
+cat(sprintf("Across the 12 Jun-Sep night = 0 scenarios, ours spans %.0f-%.0f Gg (%.1f-%.1fx UpCH4)\n",
+            ours_rng$lo, ours_rng$hi, ours_rng$lo / up_jjas, ours_rng$hi / up_jjas))
+```
+
+## 3. Area × flux decomposition
+
+$$\frac{E_{ours}}{E_{UpCH4}} = \frac{A_{ours}}{A_{WAD2M}} \times \frac{\bar F_{ours}}{\bar F_{UpCH4}}$$
+
+Here $\bar F = E / (A \cdot D)$ is the area-weighted mean flux per m² of
+wetland over Jun–Sep (D = 122 days). $A_{WAD2M}$ is the WAD2M mean wetland
+fraction × cell area × cover.
+
+```{r decomp}
+wad_area <- sapply(names(cover), \(p) global(wad * cell_m2 * cover[[p]], "sum", na.rm = TRUE)[1, 1])
+
+## main: night flux = 0, so flux-hours come from day length (boot$H)
+ours_eco <- tibble(Ecoregion = area_eco$Ecoregion, sampled = area_eco$sampled,
+                   A_ours = area_eco$A_sumP,
+                   E_ours = boot$F_point$main * MG_PER_MMOL * area_eco$A_sumP *
+                     boot$H[area_eco$Ecoregion, "JJAS", "day"] / 1e12)
+
+dec <- bind_rows(
+  ours_eco,
+  tibble(Ecoregion = "New York", sampled = NA, A_ours = sum(ours_eco$A_ours), E_ours = sum(ours_eco$E_ours))
+) |>
+  mutate(A_wad = wad_area[Ecoregion],
+         E_up = colSums(up_month[JJAS, , drop = FALSE])[Ecoregion],
+         F_ours = E_ours * 1e12 / (A_ours * 122),          # mg m-2 d-1 of wetland
+         F_up = E_up * 1e12 / (A_wad * 122),
+         ratio_E = E_ours / E_up, ratio_A = A_ours / A_wad, ratio_F = F_ours / F_up,
+         area_share = log(ratio_A) / log(ratio_E))
+
+dec |>
+  transmute(Ecoregion, sampled, `ours (k ha)` = A_ours / 1e7, `WAD2M (k ha)` = A_wad / 1e7,
+            `ours F` = F_ours, `UpCH4 F` = F_up, `ours Gg` = E_ours, `UpCH4 Gg` = E_up,
+            ratio_E, ratio_A, ratio_F, area_share) |>
+  kable(digits = c(0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2),
+        caption = "Jun–Sep. F = mean flux per m² of wetland (mg CH4 m⁻² d⁻¹). area_share = log(ratio_A) / log(ratio_E)")
+```
+
+`area_share` is the fraction of the (log) gap that comes from wetland area. The
+rest comes from flux per m². UpCH4's flux per m² comes from the monthly WAD2M
+extent divided here by the *mean* extent. If NY summer extent is above the
+annual mean, this overstates UpCH4's summer flux per m² somewhat and
+understates the area part.
+
+```{r decomp-plot, fig.height=4.5}
+dec |>
+  filter(Ecoregion != "New York") |>
+  select(Ecoregion, area = ratio_A, `flux per m²` = ratio_F) |>
+  pivot_longer(-Ecoregion, names_to = "factor", values_to = "ratio") |>
+  mutate(Ecoregion = factor(Ecoregion, levels = rev(dec$Ecoregion[dec$Ecoregion != "New York"]))) |>
+  ggplot(aes(ratio, Ecoregion, color = factor)) +
+  geom_vline(xintercept = 1, color = "#9a988f") +
+  geom_point(size = 2.5) +
+  scale_x_log10() +
+  scale_color_manual(values = c(area = "#2a78d6", `flux per m²` = "#eb6834")) +
+  labs(x = "ours ÷ UpCH4 (log scale)", y = NULL, color = NULL,
+       title = "Where the gap comes from, by ecoregion (Jun–Sep)")
+```
+
+## 4. Direct checks
+
+### Wetland fraction on the 0.25° grid
+
+Our ΣP for each HUC12 (vegetated freshwater classes) is split among 0.25°
+cells by area overlap, assuming wetland is spread evenly within a HUC12. HUC12s average about
+80 km², against roughly 560 km² per cell. Both fractions are of the total cell
+area. Only cells at least half inside NY land are shown.
+
+```{r grid-area, fig.height=5}
+## Per HUC12: our ΣP (kept classes) and its parts, plus NWI vegetated area on the same 1 m grid
+huc_p <- read.csv(AREA_CSV, colClasses = c(huc12 = "character", pbin = "character")) |>
+  filter(pbin != "unmapped") |>
+  mutate(pb = as.integer(pbin), n_px = as.numeric(n_px), kept = nwi %in% KEEP_NWI) |>
+  group_by(huc12) |>
+  summarise(sumP_noNWI = sum(sum_p[kept & nwi %in% c("none", "other")]),   # before sum_p is overwritten
+            sumP_inNWI = sum(sum_p[kept & nwi %in% c("fsw", "emw")]),
+            sumP_low   = sum(sum_p[kept & pb < 5]),             # P < 0.25
+            sum_p      = sum(sum_p[kept]),
+            wet50      = sum(n_px[kept & pb >= 10]),
+            nwi_veg    = sum(n_px[nwi %in% c("fsw", "emw")]),
+            nwi_fsw    = sum(n_px[nwi == "fsw"]),
+            nwi_water  = sum(n_px[nwi %in% c("water", "pond")]),     # excluded from ours
+            .groups = "drop")
+qty <- setdiff(names(huc_p), "huc12")
+
+huc <- st_read(HUC_GPKG, quiet = TRUE) |>
+  st_make_valid() |>
+  group_by(huc12) |> summarise(.groups = "drop") |>
+  inner_join(huc_p, by = "huc12")
+huc$huc_m2 <- as.numeric(st_area(huc))
+
+cell_id <- setValues(rast(up[[1]]), seq_len(ncell(up)))
+names(cell_id) <- "cell"
+cells <- as.polygons(cell_id, dissolve = FALSE) |>
+  st_as_sf() |>
+  st_transform(st_crs(huc))
+ov <- st_intersection(select(huc, huc12, all_of(qty), huc_m2), select(cells, cell))
+ov$frac <- as.numeric(st_area(ov)) / ov$huc_m2
+ov <- st_drop_geometry(ov)
+
+## main HUC12 per cell (largest overlap), to name places
+huc_names <- read.csv(file.path(dirname(HUC_GPKG), "../../Analysis/huc12_table.csv"),
+                      colClasses = c(huc12 = "character"))[, c("huc12", "name")]
+cell_name <- ov |>
+  mutate(a = frac * huc_m2) |>
+  group_by(cell) |> slice_max(a, n = 1, with_ties = FALSE) |> ungroup() |>
+  left_join(huc_names, by = "huc12") |>
+  select(cell, main_huc12 = huc12, place = name)
+
+ov <- ov |>
+  group_by(cell) |>
+  summarise(across(all_of(qty), \(v) sum(v * frac)), .groups = "drop")
+
+eco_names_cv <- setdiff(names(cover), "New York")
+eco_main <- eco_names_cv[max.col(values(cover[[eco_names_cv]]), ties.method = "first")]
+xy <- xyFromCell(up[[1]], seq_len(ncell(up)))
+grid <- tibble(cell = seq_len(ncell(up)), lon = xy[, 1], lat = xy[, 2],
+               cover = values(cover[["New York"]])[, 1],
+               cell_m2 = values(cell_m2)[, 1],
+               wad = values(wad)[, 1],
+               ecoregion = eco_main) |>
+  left_join(ov, by = "cell") |>
+  left_join(cell_name, by = "cell") |>
+  mutate(ours = sum_p / cell_m2, ours50 = wet50 / cell_m2, nwi = nwi_veg / cell_m2,
+         water = nwi_water / cell_m2,
+         excess_kha = (sum_p - wad * cell_m2) / 1e7,
+         log2_ratio = log2(ours / wad)) |>
+  filter(cover >= MIN_NY_COVER, !is.na(ours), !is.na(wad))
+
+cat(sprintf("%d cells; Spearman rho = %.2f; median ours/WAD2M = %.2f\n", nrow(grid),
+            cor(grid$ours, grid$wad, method = "spearman"), median(grid$ours / grid$wad)))
+
+ggplot(grid, aes(wad, ours)) +
+  geom_abline(slope = 1, intercept = 0, color = "#9a988f", linetype = 2) +
+  geom_point(alpha = 0.6, color = "#2a78d6") +
+  coord_equal() +
+  labs(x = "WAD2M wetland fraction", y = "our ΣP wetland fraction",
+       title = "Wetland fraction per 0.25° cell (dashed: 1:1)")
+```
+
+### Where the two maps disagree
+
+NWI vegetated wetland (Freshwater Forested/Shrub + Emergent, read on our 1 m
+grid) is the independent reference. It is drawn from aerial photography, which
+neither map uses directly. If our map agrees with NWI and WAD2M doesn't, the
+area gap is mostly WAD2M missing wetland. If our map runs high even against
+NWI, it comes from our map.
+
+```{r disagree-agreement}
+pairs <- list(c("ours", "wad"), c("ours", "nwi"), c("wad", "nwi"), c("ours50", "nwi"))
+lbl <- c(ours = "ours ΣP", ours50 = "ours P ≥ 0.5", wad = "WAD2M", nwi = "NWI vegetated")
+map_dfr(pairs, \(pr) tibble(
+  pair = paste(lbl[pr[1]], "vs", lbl[pr[2]]),
+  spearman = cor(grid[[pr[1]]], grid[[pr[2]]], method = "spearman"),
+  median_ratio = median(grid[[pr[1]]] / grid[[pr[2]]]),
+  total_ratio = sum(grid[[pr[1]]] * grid$cell_m2) / sum(grid[[pr[2]]] * grid$cell_m2))) |>
+  kable(digits = 2, caption = "Agreement between wetland fractions over the 0.25° cells")
+
+tot <- \(v) sum(v) / 1e10
+cat(sprintf(paste0("Over these cells (M ha): ours ΣP %.2f (in NWI veg %.2f, outside NWI %.2f; ",
+                   "P < 0.25 part %.2f), NWI veg %.2f, WAD2M %.2f\n"),
+            tot(grid$sum_p), tot(grid$sumP_inNWI), tot(grid$sumP_noNWI), tot(grid$sumP_low),
+            tot(grid$nwi_veg), tot(grid$wad * grid$cell_m2)))
+cat(sprintf("ours - WAD2M = %.2f M ha, of which ours - NWI = %.2f and NWI - WAD2M = %.2f\n",
+            tot(grid$sum_p - grid$wad * grid$cell_m2), tot(grid$sum_p - grid$nwi_veg),
+            tot(grid$nwi_veg - grid$wad * grid$cell_m2)))
+```
+
+```{r disagree-maps, fig.height=9, fig.width=10}
+cells_ll <- cells |> filter(cell %in% grid$cell) |> left_join(grid, by = "cell") |> st_transform(4326)
+ny_outline <- st_transform(ny_ll, 4326)
+frac_map <- \(col, title) ggplot(cells_ll) +
+  geom_sf(aes(fill = .data[[col]]), color = NA) +
+  geom_sf(data = ny_outline, fill = NA, color = "#55534c", linewidth = 0.3) +
+  scale_fill_viridis_c(limits = c(0, max(c(grid$ours, grid$wad, grid$nwi))), name = "fraction") +
+  labs(title = title) + theme_void() + theme(legend.position = "bottom")
+lim <- max(abs(grid$log2_ratio[is.finite(grid$log2_ratio)]))
+ratio_map <- ggplot(cells_ll) +
+  geom_sf(aes(fill = pmax(pmin(log2_ratio, 4), -4)), color = NA) +
+  geom_sf(data = ny_outline, fill = NA, color = "#55534c", linewidth = 0.3) +
+  scale_fill_gradient2(low = "#eb6834", mid = "#f4f3ee", high = "#2a78d6", limits = c(-4, 4),
+                       name = "log2(ours / WAD2M)") +
+  labs(title = "Ratio (blue: ours higher; capped at ±4)") + theme_void() + theme(legend.position = "bottom")
+(frac_map("ours", "Ours: ΣP wetland fraction") | frac_map("wad", "WAD2M wetland fraction")) /
+  (frac_map("nwi", "NWI vegetated wetland fraction") | ratio_map)
+```
+
+#### Cells with the largest differences
+
+```{r disagree-top}
+cell_tbl <- \(d) d |>
+  transmute(lon = round(lon, 2), lat = round(lat, 2), place, ecoregion,
+            `ours %` = 100 * ours, `NWI %` = 100 * nwi, `WAD2M %` = 100 * wad,
+            `NWI water %` = 100 * water,
+            `ours − WAD2M (k ha)` = excess_kha,
+            `ours outside NWI` = sumP_noNWI / sum_p, `ours P < 0.25` = sumP_low / sum_p,
+            `NWI forested/shrub` = nwi_fsw / nwi_veg)
+grid |> slice_max(excess_kha, n = 12) |> cell_tbl() |>
+  kable(digits = c(2, 2, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2),
+        caption = "12 cells where our map exceeds WAD2M most (area). Last three columns are shares of our ΣP, or of NWI area")
+grid |> slice_min(excess_kha, n = 8) |> cell_tbl() |>
+  kable(digits = c(2, 2, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2),
+        caption = "8 cells where WAD2M exceeds our map most")
+cat(sprintf("Does WAD2M follow open water? Spearman rho(WAD2M, NWI water) = %.2f, (WAD2M, NWI vegetated) = %.2f, (WAD2M, both) = %.2f\n",
+            cor(grid$wad, grid$water, method = "spearman"), cor(grid$wad, grid$nwi, method = "spearman"),
+            cor(grid$wad, grid$nwi + grid$water, method = "spearman")))
+```
+
+#### What goes with a larger gap
+
+Spearman correlation between log2(ours / WAD2M) and cell properties. This
+shows what kinds of places hold the gap. It does not establish cause.
+
+```{r disagree-drivers}
+drv <- grid |>
+  filter(is.finite(log2_ratio)) |>
+  mutate(`NWI forested/shrub share` = nwi_fsw / nwi_veg,
+         `ours outside NWI share` = sumP_noNWI / sum_p,
+         `ours P < 0.25 share` = sumP_low / sum_p,
+         `NWI vegetated fraction` = nwi,
+         `ours ΣP fraction` = ours,
+         `WAD2M fraction` = wad,
+         `NY cover of cell` = cover)
+vars <- c("NWI forested/shrub share", "ours outside NWI share", "ours P < 0.25 share",
+          "NWI vegetated fraction", "ours ΣP fraction", "WAD2M fraction", "NY cover of cell")
+tibble(property = vars,
+       rho = sapply(vars, \(v) cor(drv$log2_ratio, drv[[v]], method = "spearman", use = "complete.obs"))) |>
+  kable(digits = 2, caption = "Spearman ρ with log2(ours / WAD2M)")
+
+grid |>
+  group_by(ecoregion) |>
+  summarise(cells = n(), `ours (k ha)` = sum(sum_p) / 1e7, `NWI (k ha)` = sum(nwi_veg) / 1e7,
+            `WAD2M (k ha)` = sum(wad * cell_m2) / 1e7, .groups = "drop") |>
+  mutate(`ours / NWI` = `ours (k ha)` / `NWI (k ha)`, `WAD2M / NWI` = `WAD2M (k ha)` / `NWI (k ha)`) |>
+  arrange(desc(`ours (k ha)`)) |>
+  kable(digits = c(0, 0, 0, 0, 0, 2, 2), caption = "By ecoregion (cells assigned to their main ecoregion)")
+```
+
+### Flux at the sites
+
+Each visit's flux (mg m⁻² d⁻¹) is compared with UpCH4's flux per m² of wetland
+in the same cell and calendar month, from the 2001–2018 climatology. UpCH4
+ends in 2018 and our visits run 2022–2025. This compares magnitudes, not
+particular years.
+
+```{r site-flux, fig.height=4.5}
+visits <- st_read(SITES_GPKG, quiet = TRUE) |>
+  st_transform(4326) |>
+  mutate(date = as.Date(Date, "%m/%d/%y"),
+         month = as.integer(format(date, "%m")),
+         daylen = daylength_h(st_coordinates(geom)[, 2], as.integer(format(date, "%j"))),
+         F_ours = CH4_avg * MG_PER_MMOL * daylen,          # night flux = 0
+         F_ours_24h = CH4_avg * MG_PER_MMOL * 24)
+cid <- cellFromXY(up[[1]], st_coordinates(visits))
+pw <- values(clim) / values(wad)[, 1]                  # per m2 of wetland, cells x months
+visits$F_up <- pw[cbind(cid, visits$month)]
+visits$wad <- values(wad)[cid, 1]
+
+site_cmp <- visits |> st_drop_geometry() |> filter(is.finite(F_up))
+cat(sprintf("%d visits with an UpCH4 value; median ours %.0f vs UpCH4 %.0f mg m-2 d-1; mean ours %.0f vs %.0f\n",
+            nrow(site_cmp), median(site_cmp$F_ours), median(site_cmp$F_up),
+            mean(site_cmp$F_ours), mean(site_cmp$F_up)))
+cat(sprintf("Visits above UpCH4's cell value: %.0f%%\n", 100 * mean(site_cmp$F_ours > site_cmp$F_up)))
+
+ggplot(site_cmp, aes(F_up, pmax(F_ours, 0.5), color = Wetland_Type)) +
+  geom_abline(slope = 1, intercept = 0, color = "#9a988f", linetype = 2) +
+  geom_point(alpha = 0.8) +
+  scale_y_log10() +
+  scale_color_manual(values = c(EM = "#2a78d6", FO = "#eb6834", SS = "#1baf7a")) +
+  labs(x = "UpCH4 flux per m² wetland, same cell and month (mg m⁻² d⁻¹)",
+       y = "chamber flux (mg m⁻² d⁻¹, log; ≤ 0.5 shown at 0.5)",
+       title = "Chamber visits vs. UpCH4 at the same cell and month")
+```
+
+## 5. Reading the gap
+
+The decomposition gives the sizes. These are the main candidate causes on each
+side. This notebook doesn't quantify them:
+
+* **Area.** WAD2M is built from coarse remote sensing plus inventories and is
+  known to miss small and forested wetlands. The 1 m map finds them, and
+  forested/shrub wetland is most of NY's mapped wetland. The grid check above
+  shows whether the gap is everywhere or concentrated in a few cells.
+* **Flux per m², ours higher.**
+  * Chamber fluxes are daytime only. With night flux = 0 (main), our totals
+    are a lower bound on the diel cycle. Night = day (24 h) is the upper
+    bound. The diel table in §2 shows how much of the gap this assumption
+    accounts for.
+  * Chambers sample the wetland itself. An eddy covariance footprint mixes
+    wetter and drier patches.
+  * Our sites were chosen as clear examples of each wetland type.
+  * A few high-flux SS sites carry much of each ecoregion's mean
+    (`GHG_Upscale_CH4.qmd` §6).
+* **Flux per m², UpCH4.** It is trained on 43 towers, few in the Northeast's
+  forested wetlands, and predicts from coarse climate and remote-sensing
+  drivers.
+
+## 6. Outputs
+
+```{r save}
+write.csv(dec, file.path(OUT_DIR, "upch4_comparison_ecoregion.csv"), row.names = FALSE)
+write.csv(cmp, file.path(OUT_DIR, "upch4_comparison_totals.csv"), row.names = FALSE)
+write.csv(up_year, file.path(OUT_DIR, "upch4_ny_by_year.csv"), row.names = FALSE)
+write.csv(grid, file.path(OUT_DIR, "upch4_grid_wetland_fraction.csv"), row.names = FALSE)   # includes NWI and the disagreement columns
+write.csv(select(site_cmp, Site_ID, Round_Number, month, daylen, Wetland_Type, Ecoregion_EPA, F_ours, F_ours_24h, F_up, wad),
+          file.path(OUT_DIR, "upch4_site_flux.csv"), row.names = FALSE)
+```

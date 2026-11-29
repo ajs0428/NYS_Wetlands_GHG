@@ -52,9 +52,9 @@ Modeling findings so far are summarized in `CURRENT_RESULTS.md`.
 
 Decisions made 2026-11-28. Statewide CH4 is estimated by ecoregion as
 
-$$E_{eco} = \bar F_{eco} \times A_{eco} \times \text{season length}, \qquad A_{eco} = \sum_i P_i \cdot 1\,\text{m}^2$$
+$$E_{eco} = \bar F_{eco} \times A_{eco} \times H_{eco}, \qquad A_{eco} = \sum_i P_i \cdot 1\,\text{m}^2$$
 
-where $\bar F_{eco}$ is the arithmetic mean daily flux for the ecoregion and $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
+where $\bar F_{eco}$ is the arithmetic mean hourly flux for the ecoregion, $H_{eco}$ the flux-hours in the season (day length summed over its days, night flux = 0), and $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
 
 ### Steps and scripts
 
@@ -62,7 +62,7 @@ where $\bar F_{eco}$ is the arithmetic mean daily flux for the ecoregion and $P_
 |---|---|---|
 | 1. Wetland area by HUC12 × ecoregion × NWI class × P bin, plus the same on the 267 labeled test patches | `R_Code_Analysis/GHG_Upscale_Area.R` (SLURM: `Shell_Scripts/submit_upscale_area.sh`) | `Data/Upscale/area_eco_huc12.csv`, `Data/Upscale/test_eco_patch.csv` |
 | 2. Ecoregion mean fluxes (hierarchical bootstrap) and totals for every scenario | `R_Code_Analysis/GHG_Upscale_CH4.qmd` | `Data/Upscale/ch4_totals_scenarios.csv`, `ch4_by_ecoregion_main.csv`, `ch4_flux_ecoregion.csv`, `wetland_area_ecoregion.csv`, `ch4_upscale_boot.rds` |
-| 3. Comparison with UpCH4 and WAD2M | `R_Code_Analysis/GHG_UpCH4_Compare.qmd` (to do) | |
+| 3. Comparison with UpCH4 and WAD2M | `R_Code_Analysis/GHG_UpCH4_Compare.qmd` | `Data/Upscale/upch4_comparison_totals.csv`, `upch4_comparison_ecoregion.csv`, `upch4_ny_by_year.csv`, `upch4_grid_wetland_fraction.csv`, `upch4_site_flux.csv` |
 
 Step 1 records pixel counts and $\sum P$ for every combination, so expected area ($\sum P$), thresholded area (P ≥ 0.5), probability-band breakdowns and the exclusions below are all filters on its table. It checks exactly against `NYS_Wetlands_Prod/Analysis/area_crosstab_huc12.csv`: total, P ≥ 0.5 vs. WET, unmapped and per-NWI-class pixel counts all agree.
 
@@ -92,7 +92,7 @@ Five EPA ecoregions have no sites (North Central Appalachians, Erie Drift Plain,
 
 ### Season and units
 
-Fluxes are in mmol CH4 m⁻² h⁻¹. Daily flux = × 16.04 mg mmol⁻¹ × 24 h (assumes no diel cycle; chambers were run in daytime). Nearly all visits were in Jun–Sep.
+Fluxes are in mmol CH4 m⁻² h⁻¹ (× 16.04 mg mmol⁻¹). Chambers were run in daytime only, and **nighttime flux is taken as 0** (decided 2026-11-28). Daily flux = hourly flux × day length, from sunrise to sunset at the ecoregion's latitude (`R_Code_Analysis/upscale_daylength.R`, CBM model). That is 14.0–14.3 h on average over Jun–Sep, so the totals are about 0.59 of what 24 h would give. Night = day (24 h) is kept as an upper-bound sensitivity. Nearly all visits were in Jun–Sep.
 - **Main season: Jun–Sep, 122 days.** Emissions outside the season are taken as 0, which makes annual totals a lower bound for the cold season.
 - **Sensitivity: May–Oct**, with May and October scaled down to reflect lower shoulder-month flux. UpCH4 puts May and October at about half the July–August rate in NY.
 

@@ -22,7 +22,7 @@ This notebook turns the 48 chamber sites and the production wetland map into a
 statewide CH4 estimate for vegetated freshwater wetlands. The design was decided
 on 2026-11-28 and is documented in `README.md` ("CH4 upscaling"):
 
-$$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D$$
+$$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D_{eco}$$
 
 * $\bar F_{eco}$: **arithmetic mean** flux of the ecoregion. It comes from a
   hierarchical bootstrap (sites, then visits within a site), so it is never
@@ -30,9 +30,13 @@ $$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D$$
 * $A_{eco}$: wetland area from step 1 (`GHG_Upscale_Area.R`): ΣP of the
   calibrated 1 m p027 map, vegetated freshwater wetland only (NWI water, pond
   and estuarine/marine pixels excluded).
-* $D$: season length. Jun–Sep (122 d) is the main case, with zero flux outside
-  the season. May–Oct is the sensitivity case, with May and October scaled
-  down by UpCH4's NY seasonal cycle.
+* $D$: flux-hours in the season. Chambers were run in daytime only, and
+  **nighttime flux is taken as 0** (decided 2026-11-28). Each day therefore
+  contributes its day length (sunrise to sunset at the ecoregion's latitude),
+  not 24 h. Jun–Sep is the main season, with zero flux outside it. May–Oct is
+  the sensitivity case, with May and October scaled down by UpCH4's NY
+  seasonal cycle. A 24 h version (night flux = day flux) is kept as a
+  sensitivity.
 
 Unsampled ecoregions (5 of 9):
 
@@ -71,8 +75,8 @@ OUT_DIR    <- here("Data/Upscale")
 
 KEEP_NWI <- c("none", "other", "fsw", "emw")  # vegetated freshwater + no NWI polygon
 MG_PER_MMOL <- 16.04                          # CH4 molar mass, mg per mmol
-HOURS <- 24                                   # no diel cycle assumed (daytime chambers)
 SEASON_MAIN_DAYS <- 122                       # Jun 1 - Sep 30
+DIEL <- c("day", "24h")                       # day: night flux = 0 (main); 24h: night = day
 N_BOOT <- 5000
 
 ## Probability bands used for the area summaries and the test-patch correction
@@ -82,8 +86,10 @@ CORRECT_FROM <- ".10-.25"                     # upper-bound scenario corrects ba
 
 set.seed(20261128)
 
-## mmol m-2 h-1 -> Gg CH4 for area (m2) and days
-to_Gg <- function(flux_mmol_h, area_m2, days) flux_mmol_h * MG_PER_MMOL * HOURS * area_m2 * days / 1e12
+source(here("R_Code_Analysis/upscale_daylength.R"))   # daylength_h(lat, doy)
+
+## mmol m-2 h-1 -> Gg CH4, for area (m2) and flux-hours in the season
+to_Gg <- function(flux_mmol_h, area_m2, hours) flux_mmol_h * MG_PER_MMOL * area_m2 * hours / 1e12
 
 theme_set(
   theme_minimal(base_size = 11) +
@@ -269,6 +275,42 @@ cat(sprintf("May = %.2f, Oct = %.2f of the Jun-Sep daily rate -> May-Oct = %.1f 
 seasons <- c(JJAS = SEASON_MAIN_DAYS, MJJASO = SEASON_MJJASO_DAYS)
 ```
 
+### Flux-hours per season (night flux = 0)
+
+For each day of the season, the flux runs for that day's length at the
+ecoregion's centroid latitude (sunrise to sunset; `upscale_daylength.R`). May
+and October days keep their shoulder weights. `H[eco, season, diel]` is the
+number of flux-hours. The `24h` version is the earlier assumption, kept as a
+sensitivity.
+
+```{r flux-hours}
+eco_pts <- eco_poly |>
+  st_make_valid() |>
+  group_by(Ecoregion = US_L3NAME) |>
+  summarise(.groups = "drop") |>
+  st_point_on_surface() |>
+  st_transform(4326)
+lat_of <- setNames(st_coordinates(eco_pts)[, 2], eco_pts$Ecoregion)[area_eco$Ecoregion]
+
+doy <- 121:304                                  # May 1 - Oct 31 (non-leap year)
+mo <- as.integer(format(as.Date(doy - 1, origin = "2025-01-01"), "%m"))
+w <- list(JJAS = as.numeric(mo %in% 6:9),
+          MJJASO = ifelse(mo %in% 6:9, 1, ifelse(mo == 5, shoulder[1], ifelse(mo == 10, shoulder[2], 0))))
+H <- array(NA_real_, c(nrow(area_eco), 2, 2),
+           dimnames = list(area_eco$Ecoregion, names(seasons), DIEL))
+for (s in names(seasons)) {
+  H[, s, "24h"] <- sum(w[[s]]) * 24
+  H[, s, "day"] <- sapply(lat_of, \(l) sum(w[[s]] * daylength_h(l, doy)))
+}
+stopifnot(all(abs(H[, , "24h"] / 24 - rep(seasons, each = nrow(area_eco))) < 0.01))
+
+tibble(Ecoregion = area_eco$Ecoregion, lat = lat_of,
+       `Jun–Sep mean day length (h)` = H[, "JJAS", "day"] / SEASON_MAIN_DAYS,
+       `flux-hours Jun–Sep` = H[, "JJAS", "day"], `flux-hours May–Oct` = H[, "MJJASO", "day"],
+       `fraction of 24 h` = H[, "JJAS", "day"] / H[, "JJAS", "24h"]) |>
+  kable(digits = c(0, 2, 2, 0, 0, 3), caption = "Flux-hours with night flux = 0")
+```
+
 ## 4. Ecoregion fluxes: hierarchical bootstrap
 
 One bootstrap replicate:
@@ -357,7 +399,6 @@ flux_tbl <- imap_dfr(F_boot, \(b, m) tibble(
   lo = apply(b, 2, quantile, 0.025), hi = apply(b, 2, quantile, 0.975)))
 
 flux_tbl |>
-  mutate(point_mg_d = point * MG_PER_MMOL * HOURS) |>
   pivot_wider(id_cols = Ecoregion, names_from = method,
               values_from = c(point, lo, hi), names_glue = "{method}_{.value}") |>
   select(Ecoregion, starts_with("main"), starts_with("neighbor_point"), starts_with("blup_point")) |>
@@ -376,7 +417,8 @@ flux_tbl |>
 
 ## 5. Statewide totals
 
-Each scenario combines a flux version, an area definition and a season. Flux
+Each scenario combines a flux version, an area definition, a season and a
+diel assumption (`day`: night flux = 0, main; `24h`: night = day). Flux
 uncertainty is the bootstrap. For the upper-bound area, the test-patch ratios
 are bootstrapped too, paired draw by draw with the flux draws. The other area
 definitions are fixed numbers.
@@ -389,46 +431,51 @@ area_defs <- list(
   sumP_corr = list(point = A_corr_point,      boot = A_corr_boot)
 )
 
-total_draws <- function(method, area, season) {
+total_draws <- function(method, area, season, diel) {
   Fb <- F_boot[[method]]
   A <- area_defs[[area]]
   Ab <- if (is.null(A$boot)) matrix(A$point, length(A$point), N_BOOT) else A$boot
-  rowSums(to_Gg(Fb, t(Ab), seasons[[season]]))
+  Hm <- matrix(H[, season, diel], N_BOOT, nrow(area_eco), byrow = TRUE)
+  rowSums(to_Gg(Fb, t(Ab), Hm))
 }
 
-scen <- expand_grid(method = names(F_boot), area = names(area_defs), season = names(seasons)) |>
+scen <- expand_grid(method = names(F_boot), area = names(area_defs), season = names(seasons),
+                    diel = DIEL) |>
   mutate(
-    point = pmap_dbl(list(method, area, season), \(m, a, s)
-                     sum(to_Gg(F_point[[m]], area_defs[[a]]$point, seasons[[s]]))),
-    draws = pmap(list(method, area, season), total_draws),
+    point = pmap_dbl(list(method, area, season, diel), \(m, a, s, d)
+                     sum(to_Gg(F_point[[m]], area_defs[[a]]$point, H[, s, d]))),
+    draws = pmap(list(method, area, season, diel), total_draws),
     mean = map_dbl(draws, mean),
     lo = map_dbl(draws, quantile, 0.025),
     hi = map_dbl(draws, quantile, 0.975)
   )
 
-main <- scen |> filter(method == "main", area == "sumP", season == "JJAS")
-cat(sprintf("MAIN ESTIMATE (ΣP, Jun-Sep, main flux): %.1f Gg CH4 (95%% interval %.1f-%.1f)\n",
+main <- scen |> filter(method == "main", area == "sumP", season == "JJAS", diel == "day")
+cat(sprintf("MAIN ESTIMATE (ΣP, Jun-Sep, main flux, night = 0): %.1f Gg CH4 (95%% interval %.1f-%.1f)\n",
             main$point, main$lo, main$hi))
 
 scen |>
   mutate(vs_main = point / main$point) |>
-  select(method, area, season, point, lo, hi, vs_main) |>
-  arrange(season, method, area) |>
-  kable(digits = c(0, 0, 0, 1, 1, 1, 2),
+  select(method, area, season, diel, point, lo, hi, vs_main) |>
+  arrange(diel, season, method, area) |>
+  kable(digits = c(0, 0, 0, 0, 1, 1, 1, 2),
         caption = "Statewide CH4 (Gg CH4 per season) for every scenario. 95% bootstrap interval")
 ```
 
 One change at a time from the main estimate:
 
 ```{r one-at-a-time, fig.height=4.5}
+one <- \(m = "main", a = "sumP", s = "JJAS", d = "day")
+  filter(scen, method == m, area == a, season == s, diel == d)
 oat <- bind_rows(
-  main |> mutate(label = "main: ΣP, Jun–Sep, own-site flux"),
-  scen |> filter(method == "neighbor", area == "sumP", season == "JJAS") |> mutate(label = "unsampled = neighbor"),
-  scen |> filter(method == "blup", area == "sumP", season == "JJAS") |> mutate(label = "BLUP shrinkage"),
-  scen |> filter(method == "main", area == "sumP_p10", season == "JJAS") |> mutate(label = "area: P < 0.10 set to 0"),
-  scen |> filter(method == "main", area == "p50", season == "JJAS") |> mutate(label = "area: P ≥ 0.5 (lower bound)"),
-  scen |> filter(method == "main", area == "sumP_corr", season == "JJAS") |> mutate(label = "area: test-corrected (upper)"),
-  scen |> filter(method == "main", area == "sumP", season == "MJJASO") |> mutate(label = "season: May–Oct")
+  main |> mutate(label = "main: ΣP, Jun–Sep, own-site flux, night = 0"),
+  one(m = "neighbor") |> mutate(label = "unsampled = neighbor"),
+  one(m = "blup") |> mutate(label = "BLUP shrinkage"),
+  one(a = "sumP_p10") |> mutate(label = "area: P < 0.10 set to 0"),
+  one(a = "p50") |> mutate(label = "area: P ≥ 0.5 (lower bound)"),
+  one(a = "sumP_corr") |> mutate(label = "area: test-corrected (upper)"),
+  one(s = "MJJASO") |> mutate(label = "season: May–Oct"),
+  one(d = "24h") |> mutate(label = "diel: night = day (24 h)")
 ) |> mutate(label = factor(label, levels = rev(label)))
 
 ggplot(oat, aes(point, label)) +
@@ -440,16 +487,17 @@ ggplot(oat, aes(point, label)) +
 ### By ecoregion (main estimate)
 
 ```{r by-eco}
-eco_draws <- to_Gg(F_boot$main, matrix(area_eco$A_sumP, N_BOOT, nrow(area_eco), byrow = TRUE), SEASON_MAIN_DAYS)
+H_main <- H[, "JJAS", "day"]
+eco_draws <- to_Gg(F_boot$main, matrix(area_eco$A_sumP * H_main, N_BOOT, nrow(area_eco), byrow = TRUE), 1)
 by_eco <- tibble(
   Ecoregion = eco_names, sampled = area_eco$sampled,
   area_kha = area_eco$A_sumP / 1e7,
-  flux_mg_m2_d = F_point$main * MG_PER_MMOL * HOURS,
-  Gg = to_Gg(F_point$main, area_eco$A_sumP, SEASON_MAIN_DAYS),
+  flux_mg_m2_d = F_point$main * MG_PER_MMOL * H_main / SEASON_MAIN_DAYS,   # season-mean daily flux
+  Gg = to_Gg(F_point$main, area_eco$A_sumP, H_main),
   lo = apply(eco_draws, 2, quantile, 0.025), hi = apply(eco_draws, 2, quantile, 0.975)
 ) |> mutate(share = Gg / sum(Gg))
 kable(by_eco, digits = c(0, 0, 1, 1, 2, 2, 2, 3),
-      caption = "Main estimate by ecoregion (ΣP, Jun–Sep). Flux in mg CH4 m⁻² d⁻¹")
+      caption = "Main estimate by ecoregion (ΣP, Jun–Sep, night = 0). Flux: Jun–Sep mean daily flux, mg CH4 m⁻² d⁻¹")
 
 ## Variance share: how much of the total's bootstrap variance comes from unsampled ecoregions
 tot_main <- rowSums(eco_draws)
@@ -470,7 +518,7 @@ loo <- map_dfr(sites$Site_ID, \(s) {
   V2 <- lapply(V, \(M) M[rownames(M) != s, , drop = FALSE])
   own <- sapply(V2, mean)
   Fm <- c(own, setNames(rep(mean(own), length(unsampled)), unsampled))[eco_names]
-  tibble(Site_ID = s, total = sum(to_Gg(Fm, area_eco$A_sumP, SEASON_MAIN_DAYS)))
+  tibble(Site_ID = s, total = sum(to_Gg(Fm, area_eco$A_sumP, H_main)))
 }) |>
   left_join(sites, by = "Site_ID") |>
   mutate(change = total / main$point - 1) |>
@@ -514,8 +562,8 @@ kable(rw, digits = 3, caption = "Sampled ecoregions: design-weighted vs. NWI-typ
 own_rw <- setNames(rw$F_reweighted, rw$Ecoregion)[names(V)]
 F_rw <- c(own_rw, setNames(rep(mean(own_rw), length(unsampled)), unsampled))[eco_names]
 cat(sprintf("Type-reweighted total: %.1f Gg (main %.1f, ratio %.2f)\n",
-            sum(to_Gg(F_rw, area_eco$A_sumP, SEASON_MAIN_DAYS)), main$point,
-            sum(to_Gg(F_rw, area_eco$A_sumP, SEASON_MAIN_DAYS)) / main$point))
+            sum(to_Gg(F_rw, area_eco$A_sumP, H_main)), main$point,
+            sum(to_Gg(F_rw, area_eco$A_sumP, H_main)) / main$point))
 ```
 
 ## 7. Outputs
@@ -524,8 +572,9 @@ cat(sprintf("Type-reweighted total: %.1f Gg (main %.1f, ratio %.2f)\n",
 write.csv(select(scen, -draws), file.path(OUT_DIR, "ch4_totals_scenarios.csv"), row.names = FALSE)
 write.csv(by_eco, file.path(OUT_DIR, "ch4_by_ecoregion_main.csv"), row.names = FALSE)
 write.csv(flux_tbl, file.path(OUT_DIR, "ch4_flux_ecoregion.csv"), row.names = FALSE)
-write.csv(area_eco, file.path(OUT_DIR, "wetland_area_ecoregion.csv"), row.names = FALSE)
-saveRDS(list(F_boot = F_boot, F_point = F_point, area_eco = area_eco, seasons = seasons,
+write.csv(mutate(area_eco, A_sumP_corr = unname(A_corr_point)),
+          file.path(OUT_DIR, "wetland_area_ecoregion.csv"), row.names = FALSE)
+saveRDS(list(F_boot = F_boot, F_point = F_point, area_eco = area_eco, seasons = seasons, H = H,
              r_boot = r_boot, nbr = nbr, n_boot = N_BOOT),
         file.path(OUT_DIR, "ch4_upscale_boot.rds"))
 ```
