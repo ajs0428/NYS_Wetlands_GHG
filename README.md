@@ -54,14 +54,14 @@ Decisions made 2026-11-28. Statewide CH4 is estimated by ecoregion as
 
 $$E_{eco} = \bar F_{eco} \times A_{eco} \times H_{eco}, \qquad A_{eco} = \sum_i P_i \cdot 1\,\text{m}^2$$
 
-where $\bar F_{eco}$ is the arithmetic mean hourly flux for the ecoregion, $H_{eco}$ the flux-hours in the season (day length summed over its days, night flux = 0), and $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
+where $\bar F_{eco}$ is the arithmetic mean hourly flux for the ecoregion, $H_{eco}$ the flux-hours in the season (day length summed over its days, night flux = 0), and $A_{eco}$ is the wetland area. Since 2026-12-01 the headline area is the **mapped extent** $A_{eco} = \#\{i : P_i \ge 0.5\} \cdot 1\,\text{m}^2$, with the expected area $\sum P_i$ (shown above) reported alongside with the same statistics. $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
 
 ### Steps and scripts
 
 | step | script | output |
 |---|---|---|
 | 1. Wetland area by HUC12 × ecoregion × NWI class × P bin, plus the same on the 267 labeled test patches | `R_Code_Analysis/GHG_Upscale_Area.R` (SLURM: `Shell_Scripts/submit_upscale_area.sh`) | `Data/Upscale/area_eco_huc12.csv`, `Data/Upscale/test_eco_patch.csv` |
-| 2. Ecoregion mean fluxes (hierarchical bootstrap) and totals for every scenario | `R_Code_Analysis/GHG_Upscale_CH4.qmd` | `Data/Upscale/ch4_totals_scenarios.csv`, `ch4_by_ecoregion_main.csv`, `ch4_flux_ecoregion.csv`, `wetland_area_ecoregion.csv`, `ch4_upscale_boot.rds` |
+| 2. Ecoregion mean fluxes (hierarchical bootstrap) and totals for every scenario | `R_Code_Analysis/GHG_Upscale_CH4.qmd` | `Data/Upscale/ch4_totals_scenarios.csv`, `ch4_summary_by_area.csv`, `ch4_by_ecoregion_main.csv` (both areas), `test_patch_area_accuracy.csv`, `ch4_flux_ecoregion.csv`, `wetland_area_ecoregion.csv`, `ch4_upscale_boot.rds` |
 | 3. Comparison with UpCH4 and WAD2M | `R_Code_Analysis/GHG_UpCH4_Compare.qmd` | `Data/Upscale/upch4_comparison_totals.csv`, `upch4_comparison_ecoregion.csv`, `upch4_ny_by_year.csv`, `upch4_grid_wetland_fraction.csv`, `upch4_site_flux.csv` |
 
 Step 1 records pixel counts and $\sum P$ for every combination, so expected area ($\sum P$), thresholded area (P ≥ 0.5), probability-band breakdowns and the exclusions below are all filters on its table. It checks exactly against `NYS_Wetlands_Prod/Analysis/area_crosstab_huc12.csv`: total, P ≥ 0.5 vs. WET, unmapped and per-NWI-class pixel counts all agree.
@@ -102,11 +102,14 @@ Step 1 totals after the exclusions (2026-11-28):
 
 | definition | role | vegetated wetland |
 |---|---|---|
-| $\sum P$ | main | 1.31 M ha |
+| P ≥ 0.5 (mapped extent) | **headline** (from 2026-12-01) | 1.02 M ha |
+| $\sum P$ | expected area, reported alongside with the same statistics | 1.31 M ha |
 | $\sum P$ with P < 0.10 set to 0 | sensitivity (guards against over-counting) | 1.16 M ha |
-| P ≥ 0.5 (mapped extent) | conservative lower bound | 1.02 M ha |
+| $\sum P$ × test-patch ratio (bands P ≥ 0.10) | upper bound | 1.45 M ha |
 
-The mapped extent (P ≥ 0.5) is the right product for a map, but a biased estimator of total area. On the 267 test patches of the statewide map, it misses 1.25 M px of true wetland below 0.5 and includes 0.60 M px of upland above 0.5, so it undercounts. $\sum P$ is 0.93 of the true wetland area there, and P ≥ 0.5 is 0.90. 21% of statewide $\sum P$ comes from pixels with P < 0.25. The test patches were placed around wetlands, so they can't show that these low probabilities hold far from wetlands. That is the reason for the P < 0.10 sensitivity check. The unsampled ecoregions hold 9.8% of $\sum P$.
+**Why P ≥ 0.5 is the headline (decided 2026-12-01).** At 1 m the map draws wetland boundaries directly, so a pixel is in the wetland or not, and the area is what lies inside those boundaries. Coarse products such as UpCH4 / WAD2M (0.25°) have to estimate a wetland fraction per cell; the 1 m map doesn't. `HEADLINE_AREA` in `GHG_Upscale_CH4.qmd` sets which definition is "main"; both are always reported.
+
+Caveat kept from the earlier analysis: as an estimator of total area, P ≥ 0.5 is slightly biased low. On the 267 test patches of the statewide map, it misses 1.25 M px of true wetland below 0.5 and includes 0.60 M px of upland above 0.5, so it undercounts. $\sum P$ is 0.93 of the true wetland area there, and P ≥ 0.5 is 0.90. 21% of statewide $\sum P$ comes from pixels with P < 0.25. The test patches were placed around wetlands, so they can't show that these low probabilities hold far from wetlands. That is the reason for the P < 0.10 sensitivity check. The unsampled ecoregions hold 9.8% of $\sum P$.
 
 ### Uncertainty
 

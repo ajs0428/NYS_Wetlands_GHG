@@ -27,9 +27,11 @@ $$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D_{eco}$$
 * $\bar F_{eco}$: **arithmetic mean** flux of the ecoregion. It comes from a
   hierarchical bootstrap (sites, then visits within a site), so it is never
   back-transformed from the log scale.
-* $A_{eco}$: wetland area from step 1 (`GHG_Upscale_Area.R`): ΣP of the
-  calibrated 1 m p027 map, vegetated freshwater wetland only (NWI water, pond
-  and estuarine/marine pixels excluded).
+* $A_{eco}$: wetland area from step 1 (`GHG_Upscale_Area.R`), vegetated
+  freshwater wetland only (NWI water, pond and estuarine/marine pixels
+  excluded). It is reported two ways, side by side: the **mapped extent**
+  (pixels with calibrated P ≥ 0.5 of the 1 m p027 map, the headline) and the
+  **expected area** ΣP.
 * $D$: flux-hours in the season. Chambers were run in daytime only, and
   **nighttime flux is taken as 0** (decided 2026-11-28). Each day therefore
   contributes its day length (sunrise to sunset at the ecoregion's latitude),
@@ -50,10 +52,23 @@ Area definitions:
 
 | area | role |
 |---|---|
-| **ΣP** | main |
+| **P ≥ 0.5** (mapped extent) | headline (from 2026-12-01) |
+| **ΣP** (expected area) | reported alongside the headline, with the same statistics |
 | ΣP with P < 0.10 set to 0 | sensitivity (guards against over-counting) |
-| P ≥ 0.5 | conservative lower bound (mapped extent) |
 | ΣP corrected by test-patch ratios for bands P ≥ 0.10 | upper bound (probabilities are slightly underconfident on the test patches) |
+
+Why the mapped extent is the headline: at 1 m the map draws wetland
+boundaries directly, so each pixel is either in the wetland or not, and the
+total is the area inside those boundaries. ΣP instead counts a fraction of
+every pixel by its probability, which is the right expected value but spreads
+area into the many low-P pixels far from any wetland. The 0.25° products
+(UpCH4 / WAD2M) have to estimate a wetland *fraction* per cell, which the 1 m
+map doesn't need. On the test patches the two are close in total (P ≥ 0.5 is
+0.90 of true wetland area, ΣP 0.93; §2). Statewide, ΣP is 0.29 M ha (28%)
+larger: it adds 0.49 M ha from pixels below P = 0.5, most of them outside the
+test patches, and counts 0.20 M ha less inside the P ≥ 0.5 extent. Every
+headline statistic below is given for both. `HEADLINE_AREA` switches which
+one is called "main".
 
 ```{r setup}
 library(sf)
@@ -78,6 +93,11 @@ MG_PER_MMOL <- 16.04                          # CH4 molar mass, mg per mmol
 SEASON_MAIN_DAYS <- 122                       # Jun 1 - Sep 30
 DIEL <- c("day", "24h")                       # day: night flux = 0 (main); 24h: night = day
 N_BOOT <- 5000
+
+## Area definitions reported side by side; HEADLINE_AREA is the "main" one
+HEADLINE_AREA <- "p50"
+AREA_LABEL <- c(p50 = "P ≥ 0.5 (mapped extent)", sumP = "ΣP (expected area)")
+AREA_COL <- c(p50 = "A_p50", sumP = "A_sumP")
 
 ## Probability bands used for the area summaries and the test-patch correction
 BAND_BREAKS <- c(-1, 0, 1, 4, 9, 13, 17, 19)  # on pbin = floor(20 P)
@@ -181,10 +201,11 @@ area_eco <- area_band |>
   arrange(desc(A_sumP))
 
 area_eco |>
-  mutate(share = A_sumP / sum(A_sumP), across(starts_with("A_"), \(a) a / 1e7)) |>
-  kable(digits = c(0, 0, 0, 1, 1, 1, 3),
+  mutate(share = A_sumP / sum(A_sumP), share50 = A_p50 / sum(A_p50),
+         p50_over_sumP = A_p50 / A_sumP, across(starts_with("A_"), \(a) a / 1e7)) |>
+  kable(digits = c(0, 0, 0, 1, 1, 1, 3, 3, 2),
         col.names = c("code", "ecoregion", "sampled", "ΣP (k ha)", "ΣP, P ≥ 0.10 (k ha)",
-                      "P ≥ 0.5 (k ha)", "share of ΣP"),
+                      "P ≥ 0.5 (k ha)", "share of ΣP", "share of P ≥ 0.5", "P ≥ 0.5 ÷ ΣP"),
         caption = "Vegetated freshwater wetland area by ecoregion")
 ```
 
@@ -192,8 +213,17 @@ area_eco |>
 area_tot <- colSums(area_eco[, c("A_sumP", "A_sumP10", "A_p50")]) / 1e10
 cat(sprintf("Statewide (M ha): ΣP %.3f, ΣP P>=0.10 %.3f, P>=0.5 %.3f\n",
             area_tot[1], area_tot[2], area_tot[3]))
-cat(sprintf("Unsampled ecoregions hold %.1f%% of ΣP\n",
-            100 * sum(area_eco$A_sumP[!area_eco$sampled]) / sum(area_eco$A_sumP)))
+cat(sprintf("Unsampled ecoregions hold %.1f%% of ΣP and %.1f%% of P>=0.5\n",
+            100 * sum(area_eco$A_sumP[!area_eco$sampled]) / sum(area_eco$A_sumP),
+            100 * sum(area_eco$A_p50[!area_eco$sampled]) / sum(area_eco$A_p50)))
+
+## Where ΣP and P >= 0.5 differ: ΣP - P>=0.5 = ΣP over P < 0.5 pixels - Σ(1 - P) over P >= 0.5 pixels
+gap <- area_px |>
+  summarise(low_added = sum(sum_p[pb < 10]), low_added_lt10 = sum(sum_p[pb < 2]),
+            high_removed = sum(n_px[pb >= 10] - sum_p[pb >= 10])) / 1e10
+cat(sprintf(paste0("ΣP - P>=0.5 = %.3f M ha: ΣP adds %.3f M ha from P < 0.5 pixels (%.3f from P < 0.10) ",
+                   "and counts %.3f M ha less inside the P >= 0.5 extent (1 - P)\n"),
+            area_tot[1] - area_tot[3], gap$low_added, gap$low_added_lt10, gap$high_removed))
 ```
 
 ### Test-patch area correction (upper-bound scenario only)
@@ -246,6 +276,35 @@ area_corrected <- function(r) {
 A_corr_point <- area_corrected(r_point)
 A_corr_boot <- apply(r_boot, 1, area_corrected)          # eco x N_BOOT
 cat(sprintf("Corrected ΣP: %.3f M ha (ΣP %.3f)\n", sum(A_corr_point) / 1e10, area_tot[1]))
+```
+
+### How well each area definition matches true wetland on the test patches
+
+The same 14 HUC12s, resampled the same way. For P ≥ 0.5: precision is the
+share of mapped pixels that are truly wetland, recall the share of true
+wetland that is mapped, and *area ratio* is mapped ÷ true wetland area (1 =
+no net bias, below 1 = undercount). For ΣP, the area ratio is ΣP ÷ true
+wetland area. The test patches sit around wetlands, so they say nothing
+about low-P pixels far from wetlands, which is where the two definitions
+differ most statewide.
+
+```{r test-p50}
+test_acc_huc <- test_px |>
+  group_by(huc12) |>
+  summarise(true_wet = sum(n_px[label == "WET"]),
+            mapped = sum(n_px[pb >= 10]),
+            tp = sum(n_px[pb >= 10 & label == "WET"]),
+            sum_p = sum(sum_p), .groups = "drop")
+acc_of <- function(d) with(d, c(precision = sum(tp) / sum(mapped), recall = sum(tp) / sum(true_wet),
+                                ratio_p50 = sum(mapped) / sum(true_wet), ratio_sumP = sum(sum_p) / sum(true_wet)))
+acc_pt <- acc_of(test_acc_huc)
+acc_boot <- t(replicate(N_BOOT, acc_of(test_acc_huc[sample.int(nrow(test_acc_huc), replace = TRUE), ])))
+test_acc <- tibble(statistic = c("P ≥ 0.5 precision", "P ≥ 0.5 recall", "P ≥ 0.5 area ÷ true wetland",
+                                 "ΣP ÷ true wetland"),
+                   value = acc_pt, lo = apply(acc_boot, 2, quantile, 0.025), hi = apply(acc_boot, 2, quantile, 0.975))
+kable(test_acc, digits = 3, caption = "Test patches (14 HUC12s): area definitions vs. labeled wetland, 95% interval over HUC12s")
+with(test_acc_huc, cat(sprintf("Test patches: true wetland %.2f M px; P>=0.5 misses %.2f M px and adds %.2f M px of upland\n",
+                               sum(true_wet) / 1e6, sum(true_wet - tp) / 1e6, sum(mapped - tp) / 1e6)))
 ```
 
 ## 3. Season length
@@ -450,9 +509,10 @@ scen <- expand_grid(method = names(F_boot), area = names(area_defs), season = na
     hi = map_dbl(draws, quantile, 0.975)
   )
 
-main <- scen |> filter(method == "main", area == "sumP", season == "JJAS", diel == "day")
-cat(sprintf("MAIN ESTIMATE (ΣP, Jun-Sep, main flux, night = 0): %.1f Gg CH4 (95%% interval %.1f-%.1f)\n",
-            main$point, main$lo, main$hi))
+main <- scen |> filter(method == "main", area == HEADLINE_AREA, season == "JJAS", diel == "day")
+for (a in names(AREA_LABEL)) with(filter(scen, method == "main", area == a, season == "JJAS", diel == "day"),
+  cat(sprintf("%s%s, Jun-Sep, main flux, night = 0: %.1f Gg CH4 (95%% interval %.1f-%.1f)\n",
+              if (a == HEADLINE_AREA) "MAIN ESTIMATE: " else "", AREA_LABEL[a], point, lo, hi)))
 
 scen |>
   mutate(vs_main = point / main$point) |>
@@ -462,21 +522,67 @@ scen |>
         caption = "Statewide CH4 (Gg CH4 per season) for every scenario. 95% bootstrap interval")
 ```
 
-One change at a time from the main estimate:
+### Headline statistics for each area definition
+
+The same statistics for the mapped extent (P ≥ 0.5) and for ΣP, all for the
+main flux version, Jun–Sep, night flux = 0. *Flux per m²* is the
+area-weighted mean flux per m² of wetland over Jun–Sep,
+$\bar F = E / (A \cdot 122\,\text{d})$. It is the number compared with
+UpCH4's flux per m² in step 3. Ecoregion fluxes are the same under both area
+definitions, so the two flux-per-m² values differ only through how the area
+is spread among ecoregions. Intervals are the 95% bootstrap interval (flux
+uncertainty only; the areas are fixed numbers).
+
+```{r area-stats}
+H_main <- H[, "JJAS", "day"]
+eco_draws_of <- \(A) to_Gg(F_boot$main, matrix(A * H_main, N_BOOT, nrow(area_eco), byrow = TRUE), 1)
+flux_m2 <- \(E_Gg, A) E_Gg * 1e12 / (sum(A) * SEASON_MAIN_DAYS)          # mg m-2 d-1 of wetland
+
+area_stats <- imap_dfr(AREA_COL, \(col, a) {
+  A <- area_eco[[col]]
+  E_eco <- to_Gg(F_point$main, A, H_main)
+  d <- eco_draws_of(A)
+  tot <- rowSums(d)
+  tibble(area = a, label = AREA_LABEL[a],
+         area_Mha = sum(A) / 1e10,
+         Gg = sum(E_eco), Gg_lo = quantile(tot, 0.025), Gg_hi = quantile(tot, 0.975),
+         F_mg_m2_d = flux_m2(sum(E_eco), A),
+         F_lo = flux_m2(quantile(tot, 0.025), A), F_hi = flux_m2(quantile(tot, 0.975), A),
+         F_mmol_m2_h = sum(F_point$main * A) / sum(A),                   # area-weighted hourly flux
+         areal_g_m2_season = sum(E_eco) * 1e9 / sum(A),                  # g CH4 per m2 of wetland per Jun-Sep
+         unsampled_area = sum(A[!area_eco$sampled]) / sum(A),
+         unsampled_Gg = sum(E_eco[!area_eco$sampled]) / sum(E_eco),
+         unsampled_var = var(rowSums(d[, !area_eco$sampled])) / var(tot))
+})
+area_stats |>
+  select(-area) |>
+  kable(digits = c(0, 3, 1, 1, 1, 1, 1, 1, 3, 2, 3, 3, 3),
+        col.names = c("area", "M ha", "Gg", "lo", "hi", "flux per m² (mg m⁻² d⁻¹)", "lo", "hi",
+                      "mmol m⁻² h⁻¹ (daytime)", "g CH4 m⁻² per Jun–Sep", "unsampled: area share",
+                      "unsampled: Gg share", "unsampled: variance share"),
+        caption = "Statewide Jun–Sep CH4 by area definition (main flux, night = 0)")
+```
+
+One change at a time from the main estimate (headline area). The other
+area definitions appear as changes:
 
 ```{r one-at-a-time, fig.height=4.5}
-one <- \(m = "main", a = "sumP", s = "JJAS", d = "day")
+one <- \(m = "main", a = HEADLINE_AREA, s = "JJAS", d = "day")
   filter(scen, method == m, area == a, season == s, diel == d)
+area_change_lbl <- c(sumP = "area: ΣP (expected area)", p50 = "area: P ≥ 0.5 (mapped extent)",
+                     sumP_p10 = "area: ΣP with P < 0.10 set to 0",
+                     sumP_corr = "area: ΣP test-corrected (upper)")
 oat <- bind_rows(
-  main |> mutate(label = "main: ΣP, Jun–Sep, own-site flux, night = 0"),
+  main |> mutate(label = sprintf("main: %s, Jun–Sep, own-site flux, night = 0", AREA_LABEL[HEADLINE_AREA])),
   one(m = "neighbor") |> mutate(label = "unsampled = neighbor"),
   one(m = "blup") |> mutate(label = "BLUP shrinkage"),
-  one(a = "sumP_p10") |> mutate(label = "area: P < 0.10 set to 0"),
-  one(a = "p50") |> mutate(label = "area: P ≥ 0.5 (lower bound)"),
-  one(a = "sumP_corr") |> mutate(label = "area: test-corrected (upper)"),
+  map_dfr(setdiff(names(area_change_lbl), HEADLINE_AREA), \(a) one(a = a) |> mutate(label = area_change_lbl[a])),
   one(s = "MJJASO") |> mutate(label = "season: May–Oct"),
   one(d = "24h") |> mutate(label = "diel: night = day (24 h)")
-) |> mutate(label = factor(label, levels = rev(label)))
+) |> mutate(vs_main = point / main$point, label = factor(label, levels = rev(label)))
+
+oat |> select(label, point, lo, hi, vs_main) |>
+  kable(digits = c(0, 1, 1, 1, 2), caption = "Statewide Jun–Sep Gg CH4, one change at a time from the main estimate")
 
 ggplot(oat, aes(point, label)) +
   geom_vline(xintercept = main$point, color = "#9a988f", linetype = 2) +
@@ -484,47 +590,63 @@ ggplot(oat, aes(point, label)) +
   labs(x = "Gg CH4 per season", y = NULL, title = "Sensitivity of the statewide total, one change at a time")
 ```
 
-### By ecoregion (main estimate)
+### By ecoregion
+
+The same table for each area definition. Flux per m² is the ecoregion's
+Jun–Sep mean daily flux (mg CH4 m⁻² d⁻¹), which doesn't depend on the area
+definition.
 
 ```{r by-eco}
-H_main <- H[, "JJAS", "day"]
-eco_draws <- to_Gg(F_boot$main, matrix(area_eco$A_sumP * H_main, N_BOOT, nrow(area_eco), byrow = TRUE), 1)
-by_eco <- tibble(
-  Ecoregion = eco_names, sampled = area_eco$sampled,
-  area_kha = area_eco$A_sumP / 1e7,
-  flux_mg_m2_d = F_point$main * MG_PER_MMOL * H_main / SEASON_MAIN_DAYS,   # season-mean daily flux
-  Gg = to_Gg(F_point$main, area_eco$A_sumP, H_main),
-  lo = apply(eco_draws, 2, quantile, 0.025), hi = apply(eco_draws, 2, quantile, 0.975)
-) |> mutate(share = Gg / sum(Gg))
-kable(by_eco, digits = c(0, 0, 1, 1, 2, 2, 2, 3),
-      caption = "Main estimate by ecoregion (ΣP, Jun–Sep, night = 0). Flux: Jun–Sep mean daily flux, mg CH4 m⁻² d⁻¹")
+#| results: asis
+by_eco <- imap_dfr(AREA_COL, \(col, a) {
+  A <- area_eco[[col]]
+  d <- eco_draws_of(A)
+  tibble(area = a, Ecoregion = eco_names, sampled = area_eco$sampled,
+         area_kha = A / 1e7,
+         flux_mg_m2_d = F_point$main * MG_PER_MMOL * H_main / SEASON_MAIN_DAYS,   # season-mean daily flux
+         Gg = to_Gg(F_point$main, A, H_main),
+         lo = apply(d, 2, quantile, 0.025), hi = apply(d, 2, quantile, 0.975)) |>
+    mutate(share = Gg / sum(Gg))
+})
+for (a in names(AREA_COL)) {
+  by_eco |> filter(area == a) |> select(-area) |>
+    kable(digits = c(0, 0, 1, 1, 2, 2, 2, 3),
+          caption = sprintf("By ecoregion, %s (Jun–Sep, night = 0, main flux)", AREA_LABEL[a])) |>
+    cat(sep = "\n")
+  cat("\n\n")
+}
 
-## Variance share: how much of the total's bootstrap variance comes from unsampled ecoregions
-tot_main <- rowSums(eco_draws)
-cat(sprintf("Unsampled ecoregions: %.1f%% of the total, %.1f%% of its bootstrap variance\n",
-            100 * sum(by_eco$Gg[!by_eco$sampled]) / sum(by_eco$Gg),
-            100 * var(rowSums(eco_draws[, !by_eco$sampled])) / var(tot_main)))
+## side by side: P >= 0.5 relative to ΣP per ecoregion
+by_eco |>
+  select(area, Ecoregion, area_kha, Gg) |>
+  pivot_wider(names_from = area, values_from = c(area_kha, Gg)) |>
+  mutate(p50_over_sumP = area_kha_p50 / area_kha_sumP) |>
+  kable(digits = c(0, 1, 1, 1, 1, 3), caption = "P ≥ 0.5 vs. ΣP by ecoregion (k ha and Gg)")
 ```
 
 ## 6. Diagnostics
 
 ### Influence of single sites
 
-The plug-in main total recomputed with each site left out. The ecoregion mean
-uses the remaining 11 sites, and the unsampled value is recomputed from those.
+The plug-in main total recomputed with each site left out, for both area
+definitions. The ecoregion mean uses the remaining 11 sites, and the
+unsampled value is recomputed from those.
 
 ```{r influence}
+tot_of <- \(Fm) map_dbl(AREA_COL, \(col) sum(to_Gg(Fm, area_eco[[col]], H_main)))
+base_tot <- tot_of(F_point$main)
 loo <- map_dfr(sites$Site_ID, \(s) {
   V2 <- lapply(V, \(M) M[rownames(M) != s, , drop = FALSE])
   own <- sapply(V2, mean)
   Fm <- c(own, setNames(rep(mean(own), length(unsampled)), unsampled))[eco_names]
-  tibble(Site_ID = s, total = sum(to_Gg(Fm, area_eco$A_sumP, H_main)))
+  t <- tot_of(Fm)
+  tibble(Site_ID = s, !!!setNames(as.list(t), paste0("total_", names(t))),
+         !!!setNames(as.list(t / base_tot - 1), paste0("change_", names(t))))
 }) |>
   left_join(sites, by = "Site_ID") |>
-  mutate(change = total / main$point - 1) |>
-  arrange(desc(abs(change)))
-kable(head(loo, 8), digits = c(0, 1, 0, 0, 3, 3),
-      caption = "Sites whose removal changes the main total most (change = fraction of main)")
+  arrange(desc(abs(.data[[paste0("change_", HEADLINE_AREA)]])))
+kable(head(loo, 8), digits = 3,
+      caption = "Sites whose removal changes the total most (change = fraction of that area's total)")
 ```
 
 ### Wetland type composition
@@ -542,12 +664,13 @@ sites |>
   summarise(sites = n(), mean = mean(CH4), median = median(CH4), .groups = "drop") |>
   kable(digits = 3, caption = "Site-mean CH4 by wetland type (mmol m⁻² h⁻¹)")
 
+## EM share of NWI-labeled area, weighted as each area definition counts it
 nwi_mix <- area_px |>
   filter(nwi %in% c("emw", "fsw")) |>
   group_by(eco, nwi) |>
-  summarise(sum_p = sum(sum_p), .groups = "drop") |>
-  pivot_wider(names_from = nwi, values_from = sum_p, values_fill = 0) |>
-  mutate(w_em = emw / (emw + fsw)) |>
+  summarise(sumP = sum(sum_p), p50 = sum(n_px[pb >= 10]), .groups = "drop") |>
+  pivot_wider(names_from = nwi, values_from = c(sumP, p50), values_fill = 0) |>
+  mutate(w_em_sumP = sumP_emw / (sumP_emw + sumP_fsw), w_em_p50 = p50_emw / (p50_emw + p50_fsw)) |>
   left_join(eco_tbl, by = "eco")
 
 rw <- sites |>
@@ -555,31 +678,40 @@ rw <- sites |>
   group_by(Ecoregion, type2) |>
   summarise(m = mean(CH4), .groups = "drop") |>
   pivot_wider(names_from = type2, values_from = m) |>
-  left_join(select(nwi_mix, Ecoregion, w_em), by = "Ecoregion") |>
-  mutate(F_design = own_pt[Ecoregion], F_reweighted = w_em * EM + (1 - w_em) * FSW)
+  left_join(select(nwi_mix, Ecoregion, w_em_sumP, w_em_p50), by = "Ecoregion") |>
+  mutate(F_design = own_pt[Ecoregion],
+         F_rw_sumP = w_em_sumP * EM + (1 - w_em_sumP) * FSW,
+         F_rw_p50 = w_em_p50 * EM + (1 - w_em_p50) * FSW)
 kable(rw, digits = 3, caption = "Sampled ecoregions: design-weighted vs. NWI-type-reweighted mean flux")
 
-own_rw <- setNames(rw$F_reweighted, rw$Ecoregion)[names(V)]
-F_rw <- c(own_rw, setNames(rep(mean(own_rw), length(unsampled)), unsampled))[eco_names]
-cat(sprintf("Type-reweighted total: %.1f Gg (main %.1f, ratio %.2f)\n",
-            sum(to_Gg(F_rw, area_eco$A_sumP, H_main)), main$point,
-            sum(to_Gg(F_rw, area_eco$A_sumP, H_main)) / main$point))
+for (a in names(AREA_COL)) {
+  own_rw <- setNames(rw[[paste0("F_rw_", a)]], rw$Ecoregion)[names(V)]
+  F_rw <- c(own_rw, setNames(rep(mean(own_rw), length(unsampled)), unsampled))[eco_names]
+  t_rw <- sum(to_Gg(F_rw, area_eco[[AREA_COL[a]]], H_main))
+  cat(sprintf("%s: type-reweighted total %.1f Gg (unweighted %.1f, ratio %.2f)\n",
+              AREA_LABEL[a], t_rw, base_tot[a], t_rw / base_tot[a]))
+}
 ```
 
 ## 7. Outputs
 
 ```{r save}
 write.csv(select(scen, -draws), file.path(OUT_DIR, "ch4_totals_scenarios.csv"), row.names = FALSE)
-write.csv(by_eco, file.path(OUT_DIR, "ch4_by_ecoregion_main.csv"), row.names = FALSE)
+write.csv(by_eco, file.path(OUT_DIR, "ch4_by_ecoregion_main.csv"), row.names = FALSE)   # main flux, one block per area
+write.csv(select(area_stats, -label), file.path(OUT_DIR, "ch4_summary_by_area.csv"), row.names = FALSE)
+write.csv(test_acc, file.path(OUT_DIR, "test_patch_area_accuracy.csv"), row.names = FALSE)
 write.csv(flux_tbl, file.path(OUT_DIR, "ch4_flux_ecoregion.csv"), row.names = FALSE)
 write.csv(mutate(area_eco, A_sumP_corr = unname(A_corr_point)),
           file.path(OUT_DIR, "wetland_area_ecoregion.csv"), row.names = FALSE)
 saveRDS(list(F_boot = F_boot, F_point = F_point, area_eco = area_eco, seasons = seasons, H = H,
-             r_boot = r_boot, nbr = nbr, n_boot = N_BOOT),
+             r_boot = r_boot, nbr = nbr, n_boot = N_BOOT,
+             headline_area = HEADLINE_AREA, area_label = AREA_LABEL, area_col = AREA_COL),
         file.path(OUT_DIR, "ch4_upscale_boot.rds"))
 ```
 
 Outputs in `Data/Upscale/`: `ch4_totals_scenarios.csv` (every scenario),
-`ch4_by_ecoregion_main.csv`, `ch4_flux_ecoregion.csv`,
+`ch4_summary_by_area.csv` (headline statistics, P ≥ 0.5 and ΣP),
+`ch4_by_ecoregion_main.csv` (one block per area definition, `area` column),
+`test_patch_area_accuracy.csv`, `ch4_flux_ecoregion.csv`,
 `wetland_area_ecoregion.csv`, and `ch4_upscale_boot.rds` (bootstrap draws, used
 by the UpCH4 comparison in step 3).

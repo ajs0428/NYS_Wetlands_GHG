@@ -19,7 +19,11 @@ execute:
 ## Purpose and data
 
 This notebook compares the statewide estimate from `GHG_Upscale_CH4.qmd` with
-UpCH4. Decisions are in `README.md` ("CH4 upscaling").
+UpCH4. Decisions are in `README.md` ("CH4 upscaling"). Our side is given for
+both area definitions: the mapped extent (P ≥ 0.5, the headline since
+2026-12-01) and the expected area ΣP. At 1 m, the mapped extent is a direct
+wetland boundary, whereas UpCH4 / WAD2M must estimate a wetland fraction for
+each 0.25° cell.
 
 * **UpCH4 v0.4** (`Data/OtherGHG/upch4_v04_m1_mgCH4m2day_Aw.nc`; McNicol,
   Fluet-Chouinard et al.). A random forest trained on 119 site-years of eddy
@@ -182,25 +186,31 @@ ggplot(up_year, aes(year, JJAS)) +
 boot <- readRDS(BOOT_RDS)
 scen <- read.csv(SCEN_CSV)
 area_eco <- boot$area_eco
+HEADLINE_AREA <- boot$headline_area                 # "p50" (mapped extent)
+AREA_LABEL <- boot$area_label                       # p50, sumP
+AREA_COL <- boot$area_col                           # column of area_eco for each
+stopifnot(!is.null(HEADLINE_AREA))
 pick <- \(m, a, s, d = "day") filter(scen, method == m, area == a, season == s, diel == d)
-ours_main <- pick("main", "sumP", "JJAS")
-ours_24h <- pick("main", "sumP", "JJAS", "24h")
-ours_mjjaso <- pick("main", "sumP", "MJJASO")
 ours_rng <- scen |> filter(season == "JJAS", diel == "day") |> summarise(lo = min(point), hi = max(point))
 
-cmp <- tribble(
-  ~comparison, ~ours, ~ours_lo, ~ours_hi, ~UpCH4, ~UpCH4_lo, ~UpCH4_hi,
-  "Jun–Sep (like for like)", ours_main$point, ours_main$lo, ours_main$hi,
-    up_jjas, min(up_year$JJAS), max(up_year$JJAS),
-  "Jun–Sep, ours with night = day (24 h)", ours_24h$point, ours_24h$lo, ours_24h$hi,
-    up_jjas, min(up_year$JJAS), max(up_year$JJAS),
-  "Annual: ours winter = 0, Jun–Sep only", ours_main$point, ours_main$lo, ours_main$hi,
-    up_ann, min(up_year$annual), max(up_year$annual),
-  "Annual: ours May–Oct, winter = 0", ours_mjjaso$point, ours_mjjaso$lo, ours_mjjaso$hi,
-    up_ann, min(up_year$annual), max(up_year$annual)
-) |> mutate(ratio = ours / UpCH4)
-kable(cmp, digits = 1,
-      caption = "Gg CH4. Ours: main estimate (night flux = 0 unless noted) with 95% bootstrap interval. UpCH4: 2001–2018 mean with min–max over years")
+cmp <- map_dfr(names(AREA_LABEL), \(a) {
+  jjas <- pick("main", a, "JJAS"); h24 <- pick("main", a, "JJAS", "24h"); mo <- pick("main", a, "MJJASO")
+  tribble(
+    ~comparison, ~ours, ~ours_lo, ~ours_hi, ~UpCH4, ~UpCH4_lo, ~UpCH4_hi,
+    "Jun–Sep (like for like)", jjas$point, jjas$lo, jjas$hi,
+      up_jjas, min(up_year$JJAS), max(up_year$JJAS),
+    "Jun–Sep, ours with night = day (24 h)", h24$point, h24$lo, h24$hi,
+      up_jjas, min(up_year$JJAS), max(up_year$JJAS),
+    "Annual: ours winter = 0, Jun–Sep only", jjas$point, jjas$lo, jjas$hi,
+      up_ann, min(up_year$annual), max(up_year$annual),
+    "Annual: ours May–Oct, winter = 0", mo$point, mo$lo, mo$hi,
+      up_ann, min(up_year$annual), max(up_year$annual)
+  ) |> mutate(area = a, .before = 1)
+}) |> mutate(ratio = ours / UpCH4, ratio_lo = ours_lo / UpCH4, ratio_hi = ours_hi / UpCH4)
+cmp |>
+  mutate(area = AREA_LABEL[area]) |>
+  kable(digits = c(0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2),
+        caption = "Gg CH4. Ours: main flux (night flux = 0 unless noted) with 95% bootstrap interval. UpCH4: 2001–2018 mean with min–max over years. Ratio interval: ours' interval ÷ UpCH4 mean")
 cat(sprintf("Across the 12 Jun-Sep night = 0 scenarios, ours spans %.0f-%.0f Gg (%.1f-%.1fx UpCH4)\n",
             ours_rng$lo, ours_rng$hi, ours_rng$lo / up_jjas, ours_rng$hi / up_jjas))
 ```
@@ -211,34 +221,60 @@ $$\frac{E_{ours}}{E_{UpCH4}} = \frac{A_{ours}}{A_{WAD2M}} \times \frac{\bar F_{o
 
 Here $\bar F = E / (A \cdot D)$ is the area-weighted mean flux per m² of
 wetland over Jun–Sep (D = 122 days). $A_{WAD2M}$ is the WAD2M mean wetland
-fraction × cell area × cover.
+fraction × cell area × cover. Within an ecoregion our flux per m² is the same
+under both area definitions. Statewide it differs only through how each
+definition spreads the area among ecoregions. The interval on our F (and on
+ratio_F) is the 95% bootstrap interval of the ecoregion fluxes.
 
 ```{r decomp}
 wad_area <- sapply(names(cover), \(p) global(wad * cell_m2 * cover[[p]], "sum", na.rm = TRUE)[1, 1])
+H_main <- boot$H[area_eco$Ecoregion, "JJAS", "day"]          # night flux = 0
+E_boot_eco <- \(A) sweep(boot$F_boot$main, 2, MG_PER_MMOL * A * H_main / 1e12, `*`)   # draws x eco, Gg
 
-## main: night flux = 0, so flux-hours come from day length (boot$H)
-ours_eco <- tibble(Ecoregion = area_eco$Ecoregion, sampled = area_eco$sampled,
-                   A_ours = area_eco$A_sumP,
-                   E_ours = boot$F_point$main * MG_PER_MMOL * area_eco$A_sumP *
-                     boot$H[area_eco$Ecoregion, "JJAS", "day"] / 1e12)
-
-dec <- bind_rows(
-  ours_eco,
-  tibble(Ecoregion = "New York", sampled = NA, A_ours = sum(ours_eco$A_ours), E_ours = sum(ours_eco$E_ours))
-) |>
+dec <- map_dfr(names(AREA_LABEL), \(a) {
+  A <- area_eco[[AREA_COL[[a]]]]
+  Eb <- E_boot_eco(A)
+  Eb <- cbind(Eb, `New York` = rowSums(Eb))
+  A_all <- c(setNames(A, area_eco$Ecoregion), `New York` = sum(A))
+  Fb <- sweep(Eb, 2, 1e12 / (A_all * 122), `*`)              # mg m-2 d-1 of wetland, draws
+  E_pt <- boot$F_point$main * MG_PER_MMOL * A * H_main / 1e12
+  tibble(area = a, Ecoregion = c(area_eco$Ecoregion, "New York"),
+         sampled = c(area_eco$sampled, NA),
+         A_ours = A_all, E_ours = c(E_pt, sum(E_pt)),
+         F_lo = apply(Fb, 2, quantile, 0.025), F_hi = apply(Fb, 2, quantile, 0.975))
+}) |>
   mutate(A_wad = wad_area[Ecoregion],
          E_up = colSums(up_month[JJAS, , drop = FALSE])[Ecoregion],
          F_ours = E_ours * 1e12 / (A_ours * 122),          # mg m-2 d-1 of wetland
          F_up = E_up * 1e12 / (A_wad * 122),
          ratio_E = E_ours / E_up, ratio_A = A_ours / A_wad, ratio_F = F_ours / F_up,
+         ratio_F_lo = F_lo / F_up, ratio_F_hi = F_hi / F_up,
          area_share = log(ratio_A) / log(ratio_E))
 
 dec |>
+  filter(Ecoregion == "New York") |>
+  transmute(area = AREA_LABEL[area], `ours (M ha)` = A_ours / 1e10, `WAD2M (M ha)` = A_wad / 1e10,
+            `ours F` = F_ours, `F lo` = F_lo, `F hi` = F_hi, `UpCH4 F` = F_up,
+            `ours Gg` = E_ours, `UpCH4 Gg` = E_up,
+            ratio_E, ratio_A, ratio_F, ratio_F_lo, ratio_F_hi, area_share) |>
+  kable(digits = c(0, 3, 3, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 2, 2),
+        caption = "New York, Jun–Sep, by area definition. F = mean flux per m² of wetland (mg CH4 m⁻² d⁻¹), with our 95% bootstrap interval. area_share = log(ratio_A) / log(ratio_E)")
+
+dec |>
+  filter(area == HEADLINE_AREA) |>
   transmute(Ecoregion, sampled, `ours (k ha)` = A_ours / 1e7, `WAD2M (k ha)` = A_wad / 1e7,
-            `ours F` = F_ours, `UpCH4 F` = F_up, `ours Gg` = E_ours, `UpCH4 Gg` = E_up,
+            `ours F` = F_ours, `F lo` = F_lo, `F hi` = F_hi, `UpCH4 F` = F_up,
+            `ours Gg` = E_ours, `UpCH4 Gg` = E_up,
             ratio_E, ratio_A, ratio_F, area_share) |>
-  kable(digits = c(0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2),
-        caption = "Jun–Sep. F = mean flux per m² of wetland (mg CH4 m⁻² d⁻¹). area_share = log(ratio_A) / log(ratio_E)")
+  kable(digits = c(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 2, 2),
+        caption = sprintf("By ecoregion, Jun–Sep, %s. F = mean flux per m² of wetland (mg CH4 m⁻² d⁻¹)", AREA_LABEL[HEADLINE_AREA]))
+
+dec |>
+  select(area, Ecoregion, A_ours, E_ours, ratio_E, ratio_A, area_share) |>
+  pivot_wider(names_from = area, values_from = c(A_ours, E_ours, ratio_E, ratio_A, area_share)) |>
+  mutate(across(starts_with("A_ours"), \(x) x / 1e7)) |>
+  kable(digits = c(0, 0, 0, 1, 1, 2, 2, 2, 2, 2, 2),
+        caption = "Both area definitions by ecoregion (area in k ha, E in Gg). The flux ratio is the same for both")
 ```
 
 `area_share` is the fraction of the (log) gap that comes from wetland area. The
@@ -247,16 +283,18 @@ extent divided here by the *mean* extent. If NY summer extent is above the
 annual mean, this overstates UpCH4's summer flux per m² somewhat and
 understates the area part.
 
-```{r decomp-plot, fig.height=4.5}
+```{r decomp-plot, fig.height=5.5}
+eco_order <- rev(unique(dec$Ecoregion))
 dec |>
-  filter(Ecoregion != "New York") |>
-  select(Ecoregion, area = ratio_A, `flux per m²` = ratio_F) |>
-  pivot_longer(-Ecoregion, names_to = "factor", values_to = "ratio") |>
-  mutate(Ecoregion = factor(Ecoregion, levels = rev(dec$Ecoregion[dec$Ecoregion != "New York"]))) |>
+  select(area_def = area, Ecoregion, area = ratio_A, `flux per m²` = ratio_F) |>
+  pivot_longer(c(area, `flux per m²`), names_to = "factor", values_to = "ratio") |>
+  mutate(Ecoregion = factor(Ecoregion, levels = eco_order),
+         area_def = factor(AREA_LABEL[area_def], levels = AREA_LABEL)) |>
   ggplot(aes(ratio, Ecoregion, color = factor)) +
   geom_vline(xintercept = 1, color = "#9a988f") +
   geom_point(size = 2.5) +
   scale_x_log10() +
+  facet_wrap(~area_def) +
   scale_color_manual(values = c(area = "#2a78d6", `flux per m²` = "#eb6834")) +
   labs(x = "ours ÷ UpCH4 (log scale)", y = NULL, color = NULL,
        title = "Where the gap comes from, by ecoregion (Jun–Sep)")
@@ -266,10 +304,11 @@ dec |>
 
 ### Wetland fraction on the 0.25° grid
 
-Our ΣP for each HUC12 (vegetated freshwater classes) is split among 0.25°
-cells by area overlap, assuming wetland is spread evenly within a HUC12. HUC12s average about
-80 km², against roughly 560 km² per cell. Both fractions are of the total cell
-area. Only cells at least half inside NY land are shown.
+Our wetland area for each HUC12 (vegetated freshwater classes; both ΣP and
+the P ≥ 0.5 extent) is split among 0.25° cells by area overlap, assuming
+wetland is spread evenly within a HUC12. HUC12s average about 80 km², against
+roughly 560 km² per cell. All fractions are of the total cell area. Only cells
+at least half inside NY land are shown.
 
 ```{r grid-area, fig.height=5}
 ## Per HUC12: our ΣP (kept classes) and its parts, plus NWI vegetated area on the same 1 m grid
@@ -282,6 +321,8 @@ huc_p <- read.csv(AREA_CSV, colClasses = c(huc12 = "character", pbin = "characte
             sumP_low   = sum(sum_p[kept & pb < 5]),             # P < 0.25
             sum_p      = sum(sum_p[kept]),
             wet50      = sum(n_px[kept & pb >= 10]),
+            wet50_noNWI = sum(n_px[kept & pb >= 10 & nwi %in% c("none", "other")]),
+            wet50_inNWI = sum(n_px[kept & pb >= 10 & nwi %in% c("fsw", "emw")]),
             nwi_veg    = sum(n_px[nwi %in% c("fsw", "emw")]),
             nwi_fsw    = sum(n_px[nwi == "fsw"]),
             nwi_water  = sum(n_px[nwi %in% c("water", "pond")]),     # excluded from ours
@@ -329,17 +370,25 @@ grid <- tibble(cell = seq_len(ncell(up)), lon = xy[, 1], lat = xy[, 2],
   mutate(ours = sum_p / cell_m2, ours50 = wet50 / cell_m2, nwi = nwi_veg / cell_m2,
          water = nwi_water / cell_m2,
          excess_kha = (sum_p - wad * cell_m2) / 1e7,
-         log2_ratio = log2(ours / wad)) |>
+         excess50_kha = (wet50 - wad * cell_m2) / 1e7,
+         log2_ratio = log2(ours / wad),
+         log2_ratio50 = log2(ours50 / wad)) |>
   filter(cover >= MIN_NY_COVER, !is.na(ours), !is.na(wad))
 
-cat(sprintf("%d cells; Spearman rho = %.2f; median ours/WAD2M = %.2f\n", nrow(grid),
-            cor(grid$ours, grid$wad, method = "spearman"), median(grid$ours / grid$wad)))
+for (v in c("ours50", "ours"))
+  cat(sprintf("%d cells, ours %s: Spearman rho with WAD2M = %.2f; median ours/WAD2M = %.2f\n", nrow(grid),
+              c(ours = "ΣP", ours50 = "P >= 0.5")[v],
+              cor(grid[[v]], grid$wad, method = "spearman"), median(grid[[v]] / grid$wad)))
 
-ggplot(grid, aes(wad, ours)) +
+grid |>
+  select(cell, wad, `ours ΣP` = ours, `ours P ≥ 0.5` = ours50) |>
+  pivot_longer(starts_with("ours"), names_to = "area", values_to = "frac") |>
+  ggplot(aes(wad, frac)) +
   geom_abline(slope = 1, intercept = 0, color = "#9a988f", linetype = 2) +
   geom_point(alpha = 0.6, color = "#2a78d6") +
+  facet_wrap(~area) +
   coord_equal() +
-  labs(x = "WAD2M wetland fraction", y = "our ΣP wetland fraction",
+  labs(x = "WAD2M wetland fraction", y = "our wetland fraction",
        title = "Wetland fraction per 0.25° cell (dashed: 1:1)")
 ```
 
@@ -352,7 +401,7 @@ area gap is mostly WAD2M missing wetland. If our map runs high even against
 NWI, it comes from our map.
 
 ```{r disagree-agreement}
-pairs <- list(c("ours", "wad"), c("ours", "nwi"), c("wad", "nwi"), c("ours50", "nwi"))
+pairs <- list(c("ours50", "wad"), c("ours50", "nwi"), c("ours", "wad"), c("ours", "nwi"), c("wad", "nwi"))
 lbl <- c(ours = "ours ΣP", ours50 = "ours P ≥ 0.5", wad = "WAD2M", nwi = "NWI vegetated")
 map_dfr(pairs, \(pr) tibble(
   pair = paste(lbl[pr[1]], "vs", lbl[pr[2]]),
@@ -362,16 +411,24 @@ map_dfr(pairs, \(pr) tibble(
   kable(digits = 2, caption = "Agreement between wetland fractions over the 0.25° cells")
 
 tot <- \(v) sum(v) / 1e10
-cat(sprintf(paste0("Over these cells (M ha): ours ΣP %.2f (in NWI veg %.2f, outside NWI %.2f; ",
-                   "P < 0.25 part %.2f), NWI veg %.2f, WAD2M %.2f\n"),
+cat(sprintf(paste0("Over these cells (M ha): ours P>=0.5 %.2f (in NWI veg %.2f, outside NWI %.2f), ",
+                   "ours ΣP %.2f (in NWI veg %.2f, outside NWI %.2f; P < 0.25 part %.2f), NWI veg %.2f, WAD2M %.2f\n"),
+            tot(grid$wet50), tot(grid$wet50_inNWI), tot(grid$wet50_noNWI),
             tot(grid$sum_p), tot(grid$sumP_inNWI), tot(grid$sumP_noNWI), tot(grid$sumP_low),
             tot(grid$nwi_veg), tot(grid$wad * grid$cell_m2)))
-cat(sprintf("ours - WAD2M = %.2f M ha, of which ours - NWI = %.2f and NWI - WAD2M = %.2f\n",
-            tot(grid$sum_p - grid$wad * grid$cell_m2), tot(grid$sum_p - grid$nwi_veg),
-            tot(grid$nwi_veg - grid$wad * grid$cell_m2)))
+
+## area budget: ours - WAD2M = (ours - NWI) + (NWI - WAD2M), for each area definition
+budget <- map_dfr(c(p50 = "wet50", sumP = "sum_p"), \(col) {
+  o <- grid[[col]]; w <- grid$wad * grid$cell_m2
+  tibble(ours = tot(o), NWI = tot(grid$nwi_veg), WAD2M = tot(w), `ours − WAD2M` = tot(o - w),
+         `ours − NWI` = tot(o - grid$nwi_veg), `NWI − WAD2M` = tot(grid$nwi_veg - w),
+         `share of gap: ours above NWI` = tot(o - grid$nwi_veg) / tot(o - w))
+}, .id = "area")
+budget |> mutate(area = AREA_LABEL[area]) |>
+  kable(digits = c(0, 2, 2, 2, 2, 2, 2, 2), caption = "Area budget over these cells (M ha)")
 ```
 
-```{r disagree-maps, fig.height=9, fig.width=10}
+```{r disagree-maps, fig.height=13, fig.width=10}
 cells_ll <- cells |> filter(cell %in% grid$cell) |> left_join(grid, by = "cell") |> st_transform(4326)
 ny_outline <- st_transform(ny_ll, 4326)
 frac_map <- \(col, title) ggplot(cells_ll) +
@@ -385,27 +442,38 @@ ratio_map <- ggplot(cells_ll) +
   geom_sf(data = ny_outline, fill = NA, color = "#55534c", linewidth = 0.3) +
   scale_fill_gradient2(low = "#eb6834", mid = "#f4f3ee", high = "#2a78d6", limits = c(-4, 4),
                        name = "log2(ours / WAD2M)") +
-  labs(title = "Ratio (blue: ours higher; capped at ±4)") + theme_void() + theme(legend.position = "bottom")
-(frac_map("ours", "Ours: ΣP wetland fraction") | frac_map("wad", "WAD2M wetland fraction")) /
-  (frac_map("nwi", "NWI vegetated wetland fraction") | ratio_map)
+  labs(title = "Ratio, ΣP (blue: ours higher; capped at ±4)") + theme_void() + theme(legend.position = "bottom")
+ratio_map50 <- ggplot(cells_ll) +
+  geom_sf(aes(fill = pmax(pmin(log2_ratio50, 4), -4)), color = NA) +
+  geom_sf(data = ny_outline, fill = NA, color = "#55534c", linewidth = 0.3) +
+  scale_fill_gradient2(low = "#eb6834", mid = "#f4f3ee", high = "#2a78d6", limits = c(-4, 4),
+                       name = "log2(ours P ≥ 0.5 / WAD2M)") +
+  labs(title = "Ratio, P ≥ 0.5 (blue: ours higher; capped at ±4)") + theme_void() + theme(legend.position = "bottom")
+(frac_map("ours50", "Ours: P ≥ 0.5 wetland fraction") | frac_map("ours", "Ours: ΣP wetland fraction")) /
+  (frac_map("wad", "WAD2M wetland fraction") | frac_map("nwi", "NWI vegetated wetland fraction")) /
+  (ratio_map50 | ratio_map)
 ```
 
 #### Cells with the largest differences
 
+Ranked by the P ≥ 0.5 extent's excess over WAD2M; the ΣP columns are kept
+for comparison.
+
 ```{r disagree-top}
 cell_tbl <- \(d) d |>
   transmute(lon = round(lon, 2), lat = round(lat, 2), place, ecoregion,
-            `ours %` = 100 * ours, `NWI %` = 100 * nwi, `WAD2M %` = 100 * wad,
+            `ours P≥0.5 %` = 100 * ours50, `ours ΣP %` = 100 * ours, `NWI %` = 100 * nwi, `WAD2M %` = 100 * wad,
             `NWI water %` = 100 * water,
-            `ours − WAD2M (k ha)` = excess_kha,
-            `ours outside NWI` = sumP_noNWI / sum_p, `ours P < 0.25` = sumP_low / sum_p,
+            `P≥0.5 − WAD2M (k ha)` = excess50_kha, `ΣP − WAD2M (k ha)` = excess_kha,
+            `P≥0.5 outside NWI` = wet50_noNWI / wet50,
+            `ΣP outside NWI` = sumP_noNWI / sum_p, `ΣP from P < 0.25` = sumP_low / sum_p,
             `NWI forested/shrub` = nwi_fsw / nwi_veg)
-grid |> slice_max(excess_kha, n = 12) |> cell_tbl() |>
-  kable(digits = c(2, 2, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2),
-        caption = "12 cells where our map exceeds WAD2M most (area). Last three columns are shares of our ΣP, or of NWI area")
-grid |> slice_min(excess_kha, n = 8) |> cell_tbl() |>
-  kable(digits = c(2, 2, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2),
-        caption = "8 cells where WAD2M exceeds our map most")
+grid |> slice_max(excess50_kha, n = 12) |> cell_tbl() |>
+  kable(digits = c(2, 2, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2),
+        caption = "12 cells where our P ≥ 0.5 map exceeds WAD2M most (area). Last four columns are shares of our area, or of NWI area")
+grid |> slice_min(excess50_kha, n = 8) |> cell_tbl() |>
+  kable(digits = c(2, 2, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2),
+        caption = "8 cells where WAD2M exceeds our P ≥ 0.5 map most")
 cat(sprintf("Does WAD2M follow open water? Spearman rho(WAD2M, NWI water) = %.2f, (WAD2M, NWI vegetated) = %.2f, (WAD2M, both) = %.2f\n",
             cor(grid$wad, grid$water, method = "spearman"), cor(grid$wad, grid$nwi, method = "spearman"),
             cor(grid$wad, grid$nwi + grid$water, method = "spearman")))
@@ -413,32 +481,38 @@ cat(sprintf("Does WAD2M follow open water? Spearman rho(WAD2M, NWI water) = %.2f
 
 #### What goes with a larger gap
 
-Spearman correlation between log2(ours / WAD2M) and cell properties. This
-shows what kinds of places hold the gap. It does not establish cause.
+Spearman correlation between log2(ours / WAD2M) and cell properties, for
+each area definition. This shows what kinds of places hold the gap. It does
+not establish cause.
 
 ```{r disagree-drivers}
 drv <- grid |>
-  filter(is.finite(log2_ratio)) |>
   mutate(`NWI forested/shrub share` = nwi_fsw / nwi_veg,
-         `ours outside NWI share` = sumP_noNWI / sum_p,
-         `ours P < 0.25 share` = sumP_low / sum_p,
+         `ours ΣP outside NWI share` = sumP_noNWI / sum_p,
+         `ours P≥0.5 outside NWI share` = wet50_noNWI / wet50,
+         `ours ΣP from P < 0.25 share` = sumP_low / sum_p,
          `NWI vegetated fraction` = nwi,
+         `ours P≥0.5 fraction` = ours50,
          `ours ΣP fraction` = ours,
          `WAD2M fraction` = wad,
          `NY cover of cell` = cover)
-vars <- c("NWI forested/shrub share", "ours outside NWI share", "ours P < 0.25 share",
-          "NWI vegetated fraction", "ours ΣP fraction", "WAD2M fraction", "NY cover of cell")
-tibble(property = vars,
-       rho = sapply(vars, \(v) cor(drv$log2_ratio, drv[[v]], method = "spearman", use = "complete.obs"))) |>
+vars <- c("NWI forested/shrub share", "ours P≥0.5 outside NWI share", "ours ΣP outside NWI share",
+          "ours ΣP from P < 0.25 share", "NWI vegetated fraction", "ours P≥0.5 fraction",
+          "ours ΣP fraction", "WAD2M fraction", "NY cover of cell")
+rho_with <- \(y) sapply(vars, \(v) { ok <- is.finite(drv[[y]])
+  cor(drv[[y]][ok], drv[[v]][ok], method = "spearman", use = "complete.obs") })
+tibble(property = vars, `rho, P ≥ 0.5` = rho_with("log2_ratio50"), `rho, ΣP` = rho_with("log2_ratio")) |>
   kable(digits = 2, caption = "Spearman ρ with log2(ours / WAD2M)")
 
 grid |>
   group_by(ecoregion) |>
-  summarise(cells = n(), `ours (k ha)` = sum(sum_p) / 1e7, `NWI (k ha)` = sum(nwi_veg) / 1e7,
+  summarise(cells = n(), `ours P≥0.5 (k ha)` = sum(wet50) / 1e7, `ours ΣP (k ha)` = sum(sum_p) / 1e7,
+            `NWI (k ha)` = sum(nwi_veg) / 1e7,
             `WAD2M (k ha)` = sum(wad * cell_m2) / 1e7, .groups = "drop") |>
-  mutate(`ours / NWI` = `ours (k ha)` / `NWI (k ha)`, `WAD2M / NWI` = `WAD2M (k ha)` / `NWI (k ha)`) |>
-  arrange(desc(`ours (k ha)`)) |>
-  kable(digits = c(0, 0, 0, 0, 0, 2, 2), caption = "By ecoregion (cells assigned to their main ecoregion)")
+  mutate(`P≥0.5 / NWI` = `ours P≥0.5 (k ha)` / `NWI (k ha)`, `ΣP / NWI` = `ours ΣP (k ha)` / `NWI (k ha)`,
+         `WAD2M / NWI` = `WAD2M (k ha)` / `NWI (k ha)`) |>
+  arrange(desc(`ours P≥0.5 (k ha)`)) |>
+  kable(digits = c(0, 0, 0, 0, 0, 0, 2, 2, 2), caption = "By ecoregion (cells assigned to their main ecoregion)")
 ```
 
 ### Flux at the sites
