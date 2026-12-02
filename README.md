@@ -68,12 +68,15 @@ Step 1 records pixel counts and $\sum P$ for every combination, so expected area
 
 ### What counts as wetland
 
-Only **vegetated freshwater wetland**. All 48 chamber sites are vegetated freshwater wetlands (16 EM, 16 FO, 16 SS). Map pixels inside these NWI classes are excluded:
-- Estuarine and Marine Wetland, and Estuarine and Marine Deepwater. Salinity suppresses CH4, and no site is tidal.
-- Lake and Riverine (open water and deepwater).
-- Freshwater Pond (PUB, PAB, PUS: open water and submerged aquatic beds).
+**Since 2026-12-02: every pixel the map calls wetland, except saline ones.** The production map was trained on vegetated wetland (EMW/FSW/SSW) vs. upland, so its wetland class is vegetated wetland. Where it disagrees with NWI, the map is trusted. Separate GIS review found that NWI often codes emergent wetland as pond or lake. On the test patches, P ≥ 0.5 precision inside NWI pond polygons (0.74) and lake/river polygons (0.57) is close to that in pixels with no NWI polygon (0.67), which were always counted.
 
-Map pixels with no NWI polygon are kept, because the model finds wetland that NWI misses.
+Excluded, because salinity suppresses CH4 and no site is tidal:
+- NWI Estuarine and Marine Wetland (`estuarine_wet`).
+- NWI Estuarine and Marine Deepwater (`estuarine_water`, split from `water` in step 1 on 2026-12-02).
+
+Saline marsh with no NWI estuarine polygon can't be identified and stays in.
+
+Sensitivities: the earlier extent (decided 2026-11-28) that also dropped map wetland inside NWI Lake, Riverine and Freshwater Pond polygons (`p50_veg`), and the full map extent including estuarine pixels (`p50_est`).
 
 ### Ecoregion fluxes: hierarchical bootstrap, not a back-transformed model
 

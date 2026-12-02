@@ -67,7 +67,7 @@ SCEN_CSV   <- here("Data/Upscale/ch4_totals_scenarios.csv")
 HUC_GPKG   <- here("../NYS_Wetlands_Prod/Data/NY_HUCS/NY_Cluster_Zones_250_CROP_NAomit_6347.gpkg")
 OUT_DIR    <- here("Data/Upscale")
 
-KEEP_NWI <- c("none", "other", "fsw", "emw")
+KEEP_NWI <- c("none", "other", "fsw", "emw", "water", "pond")   # map wetland except saline NWI classes (2026-12-02)
 MG_PER_MMOL <- 16.04
 source(here("R_Code_Analysis/upscale_daylength.R"))   # for the night flux = 0 sensitivity: daily = hourly x day length
 JJAS <- 6:9
@@ -307,8 +307,8 @@ dec |>
 
 ### Wetland fraction on the 0.25° grid
 
-Our wetland area for each HUC12 (vegetated freshwater classes; both ΣP and
-the P ≥ 0.5 extent) is split among 0.25° cells by area overlap, assuming
+Our wetland area for each HUC12 (map wetland except saline NWI classes;
+both ΣP and the P ≥ 0.5 extent) is split among 0.25° cells by area overlap, assuming
 wetland is spread evenly within a HUC12. HUC12s average about 80 km², against
 roughly 560 km² per cell. All fractions are of the total cell area. Only cells
 at least half inside NY land are shown.
@@ -328,7 +328,8 @@ huc_p <- read.csv(AREA_CSV, colClasses = c(huc12 = "character", pbin = "characte
             wet50_inNWI = sum(n_px[kept & pb >= 10 & nwi %in% c("fsw", "emw")]),
             nwi_veg    = sum(n_px[nwi %in% c("fsw", "emw")]),
             nwi_fsw    = sum(n_px[nwi == "fsw"]),
-            nwi_water  = sum(n_px[nwi %in% c("water", "pond")]),     # excluded from ours
+            nwi_water  = sum(n_px[nwi %in% c("water", "pond", "estuarine_water")]),   # NWI open water (all pixels)
+            wet50_inWater = sum(n_px[kept & pb >= 10 & nwi %in% c("water", "pond")]),  # ours inside NWI lake/river/pond
             .groups = "drop")
 qty <- setdiff(names(huc_p), "huc12")
 
@@ -414,9 +415,9 @@ map_dfr(pairs, \(pr) tibble(
   kable(digits = 2, caption = "Agreement between wetland fractions over the 0.25° cells")
 
 tot <- \(v) sum(v) / 1e10
-cat(sprintf(paste0("Over these cells (M ha): ours P>=0.5 %.2f (in NWI veg %.2f, outside NWI %.2f), ",
+cat(sprintf(paste0("Over these cells (M ha): ours P>=0.5 %.2f (in NWI veg %.2f, in NWI water/pond %.2f, outside NWI %.2f), ",
                    "ours ΣP %.2f (in NWI veg %.2f, outside NWI %.2f; P < 0.25 part %.2f), NWI veg %.2f, WAD2M %.2f\n"),
-            tot(grid$wet50), tot(grid$wet50_inNWI), tot(grid$wet50_noNWI),
+            tot(grid$wet50), tot(grid$wet50_inNWI), tot(grid$wet50_inWater), tot(grid$wet50_noNWI),
             tot(grid$sum_p), tot(grid$sumP_inNWI), tot(grid$sumP_noNWI), tot(grid$sumP_low),
             tot(grid$nwi_veg), tot(grid$wad * grid$cell_m2)))
 

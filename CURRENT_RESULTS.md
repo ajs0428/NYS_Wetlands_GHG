@@ -42,28 +42,31 @@ flux-hours.
   length, a Jun–Sep mean of 14.0–14.3 h by ecoregion), is now the
   lower-bound sensitivity and gives 0.59× the 24 h totals.
 * Flux outside the season is 0.
-* Only vegetated freshwater wetland counts (NWI water, pond and
-  estuarine/marine pixels excluded).
+* **Wetland (since 2026-12-02): every pixel the map calls wetland, except
+  saline ones.** The map's wetland class is vegetated wetland, and it is
+  trusted over NWI. Pixels in NWI Estuarine and Marine Wetland or Deepwater
+  polygons are excluded (0.009 M ha at P ≥ 0.5). Map wetland inside NWI
+  lake, river and pond polygons (0.065 M ha) is now counted.
 * **Area (since 2026-12-01):** the headline is the mapped extent, P ≥ 0.5.
   At 1 m the map draws wetland boundaries directly, unlike the 0.25° UpCH4 /
   WAD2M grid, which has to estimate a wetland fraction per cell. ΣP (expected
   area) is reported alongside, with the same statistics.
 
-**Main estimate: 303 Gg CH4 over Jun–Sep (95% bootstrap interval 170–469),
-on 1.02 M ha of mapped wetland, with 24 h flux.** With ΣP it is 396 Gg
-(226–609). With night flux = 0 (the earlier main case) it would be 179 Gg
-(101–278; ΣP: 235).
+**Main estimate: 324 Gg CH4 over Jun–Sep (95% bootstrap interval 182–502),
+on 1.08 M ha of mapped wetland, with 24 h flux.** With ΣP it is 420 Gg
+(240–646). With night flux = 0 it would be 192 Gg (108–298; ΣP: 249). With
+the earlier NWI-vegetated-only extent (1.02 M ha) it would be 303 Gg.
 
 ### Headline statistics (Jun–Sep, main flux, 24 h)
 
 | | P ≥ 0.5 (headline) | ΣP |
 |---|---|---|
-| wetland area | 1.017 M ha | 1.305 M ha |
-| total CH4 | 303 Gg (170–469) | 396 Gg (226–609) |
-| flux per m² wetland | 244 mg m⁻² d⁻¹ (137–378) | 249 (142–382) |
-| area-weighted chamber (daytime) flux | 0.635 mmol m⁻² h⁻¹ | 0.646 |
-| areal emission per season | 29.8 g CH4 m⁻² | 30.4 |
-| unsampled ecoregions: share of area / CH4 / bootstrap variance | 9.4% / 11.7% / 3.0% | 9.7% / 11.9% / 3.2% |
+| wetland area | 1.081 M ha | 1.379 M ha |
+| total CH4 | 324 Gg (182–502) | 420 Gg (240–646) |
+| flux per m² wetland | 246 mg m⁻² d⁻¹ (138–380) | 250 (142–384) |
+| area-weighted chamber (daytime) flux | 0.638 mmol m⁻² h⁻¹ | 0.649 |
+| areal emission per season | 30.0 g CH4 m⁻² | 30.5 |
+| unsampled ecoregions: share of area / CH4 / bootstrap variance | 9.3% / 11.5% / 2.9% | 9.5% / 11.7% / 3.0% |
 
 Ecoregion fluxes don't depend on the area definition, so flux per m² differs
 only through how each definition spreads area among ecoregions. The two
@@ -74,41 +77,50 @@ uncertainty only (the areas are fixed numbers).
 
 | definition | role | M ha |
 |---|---|---|
-| P ≥ 0.5 (mapped extent) | **headline** | 1.02 |
-| ΣP | expected area, reported alongside | 1.31 |
-| ΣP with P < 0.10 set to 0 | sensitivity | 1.16 |
-| ΣP × test-patch ratio (bands P ≥ 0.10) | upper bound | 1.45 |
+| P ≥ 0.5 (mapped extent), saline NWI excluded | **headline** | 1.08 |
+| ΣP | expected area, reported alongside | 1.38 |
+| ΣP with P < 0.10 set to 0 | sensitivity | 1.23 |
+| ΣP × test-patch ratio (bands P ≥ 0.10) | upper bound | 1.52 |
+| P ≥ 0.5, NWI vegetated only (no NWI water/pond; the pre-2026-12-02 headline) | sensitivity | 1.02 |
+| P ≥ 0.5, full map extent incl. estuarine/marine | sensitivity | 1.09 |
 
-* ΣP − P ≥ 0.5 = 0.29 M ha. ΣP adds 0.49 M ha from pixels below 0.5 (0.14 of
-  it from P < 0.10) and counts 0.20 M ha less inside the P ≥ 0.5 extent.
-* P ≥ 0.5 ÷ ΣP by ecoregion ranges from 0.62 (Northern Piedmont) and 0.68
-  (Northern Allegheny Plateau) to 0.86 (Ridge and Valley). The extent is
-  relatively larger in the low-flux Eastern Great Lakes Lowlands (0.82),
+* What the P ≥ 0.5 extent is made of (M ha, by NWI class under the pixel):
+  no NWI polygon 0.493, forested/shrub 0.416, emergent 0.104, lake/river
+  0.047, pond 0.018, other 0.003 (used, 1.081); estuarine wetland 0.007 and
+  estuarine/marine deepwater 0.001 (excluded).
+* ΣP − P ≥ 0.5 = 0.30 M ha. ΣP adds 0.51 M ha from pixels below 0.5 (0.15 of
+  it from P < 0.10) and counts 0.22 M ha less inside the P ≥ 0.5 extent.
+* P ≥ 0.5 ÷ ΣP by ecoregion ranges from 0.63 (Northern Piedmont) and 0.69
+  (Northern Allegheny Plateau) to 0.87 (Ridge and Valley). The extent is
+  relatively larger in the low-flux Eastern Great Lakes Lowlands (0.83),
   which is why its statewide flux per m² is slightly lower.
 * On the test patches (14 HUC12s, 95% interval over HUC12s):
 
   | | value | interval |
   |---|---|---|
-  | P ≥ 0.5 precision | 0.90 | 0.84–0.94 |
-  | P ≥ 0.5 recall | 0.81 | 0.69–0.90 |
-  | P ≥ 0.5 area ÷ true wetland | 0.90 | 0.79–0.99 |
-  | ΣP ÷ true wetland | 0.93 | 0.84–1.03 |
+  | P ≥ 0.5 precision | 0.89 | 0.83–0.93 |
+  | P ≥ 0.5 recall | 0.81 | 0.69–0.89 |
+  | P ≥ 0.5 area ÷ true wetland | 0.91 | 0.80–1.00 |
+  | ΣP ÷ true wetland | 0.93 | 0.85–1.03 |
 
-  P ≥ 0.5 misses 1.25 M px of true wetland and adds 0.60 M px of upland. Both
+  By NWI class under the pixel, P ≥ 0.5 precision is 0.97 in NWI
+  forested/shrub and emergent, 0.74 in NWI pond, 0.67 with no NWI polygon,
+  0.57 in NWI lake/river and 0.83 in NWI estuarine wetland.
+  P ≥ 0.5 misses 1.27 M px of true wetland and adds 0.66 M px of upland. Both
   definitions slightly undercount there. The test patches sit around
   wetlands, so they can't tell which is closer far from wetlands, where most
   of the difference lies.
-* The 5 unsampled ecoregions hold 9.4% of the P ≥ 0.5 area (9.7% of ΣP).
+* The 5 unsampled ecoregions hold 9.3% of the P ≥ 0.5 area (9.5% of ΣP).
 
 ### CH4 by ecoregion (main flux, Jun–Sep, 24 h)
 
 | ecoregion | flux (mg m⁻² d⁻¹) | P ≥ 0.5 (k ha) | Gg | share | ΣP (k ha) | Gg |
 |---|---|---|---|---|---|---|
-| Northeastern Highlands | 350 | 290 | 124 | 41% | 365 | 155 |
-| Eastern Great Lakes Lowlands | 108 | 425 | 56 | 19% | 517 | 68 |
-| Northern Allegheny Plateau | 280 | 137 | 47 | 15% | 202 | 69 |
-| Northeastern Coastal Zone | 483 | 69 | 41 | 13% | 96 | 56 |
-| 5 unsampled (grand mean) | 305 | 96 | 36 | 12% | 127 | 47 |
+| Northeastern Highlands | 350 | 312 | 133 | 41% | 390 | 167 |
+| Eastern Great Lakes Lowlands | 108 | 444 | 59 | 18% | 539 | 71 |
+| Northern Allegheny Plateau | 280 | 151 | 52 | 16% | 217 | 74 |
+| Northeastern Coastal Zone | 483 | 74 | 43 | 13% | 101 | 60 |
+| 5 unsampled (grand mean) | 305 | 100 | 37 | 12% | 132 | 49 |
 
 Neighbor assignments (longest shared border): Erie Drift Plain → Eastern
 Great Lakes Lowlands. North Central Appalachians → Northern Allegheny
@@ -119,14 +131,16 @@ Plateau. Ridge and Valley, Northern Piedmont and Atlantic Coastal Pine Barrens
 
 | change | Gg | × main |
 |---|---|---|
-| unsampled = neighbor flux | 310 | 1.02 |
-| BLUP shrinkage | 379 | 1.25 |
-| area: ΣP | 396 | 1.31 |
-| area: ΣP with P < 0.10 set to 0 | 350 | 1.16 |
-| area: ΣP test-corrected (upper) | 440 | 1.45 |
-| season May–Oct | 393 | 1.30 |
-| diel: daylight only (night = 0) | 179 | 0.59 |
-| wetland type reweighting (diagnostic) | 323 | 1.07 |
+| unsampled = neighbor flux | 331 | 1.02 |
+| BLUP shrinkage | 403 | 1.24 |
+| area: ΣP | 420 | 1.30 |
+| area: ΣP with P < 0.10 set to 0 | 372 | 1.15 |
+| area: ΣP test-corrected (upper) | 463 | 1.43 |
+| area: P ≥ 0.5, NWI vegetated only (no NWI water/pond) | 303 | 0.93 |
+| area: P ≥ 0.5 incl. estuarine/marine | 328 | 1.01 |
+| season May–Oct | 420 | 1.30 |
+| diel: daylight only (night = 0) | 192 | 0.59 |
+| wetland type reweighting (diagnostic) | 346 | 1.07 |
 
 * **BLUP raises the total.** On the arithmetic scale, between-ecoregion
   variance estimates as 0, so shrinkage pools every ecoregion to the
@@ -143,25 +157,26 @@ Plateau. Ridge and Valley, Northern Piedmont and Atlantic Coastal Pine Barrens
 
 | | ours, P ≥ 0.5 | ours, ΣP | UpCH4 (2001–2018) | ratio, P ≥ 0.5 | ratio, ΣP |
 |---|---|---|---|---|---|
-| Jun–Sep total (24 h) | 303 Gg (170–469) | 396 Gg (226–609) | 63 Gg (54–73 across years) | 4.8 (2.7–7.4) | 6.2 |
-| Jun–Sep, daylight only (night = 0) | 179 | 235 | 63 | 2.8 | 3.7 |
-| annual (ours winter = 0) | 303; May–Oct 393 | 396; May–Oct 514 | 106 Gg (94–113) | 2.9; 3.7 | 3.7; 4.8 |
-| wetland area | 1.02 M ha | 1.31 M ha | 0.56 M ha (WAD2M) | 1.8 | 2.3 |
-| Jun–Sep flux per m² wetland | 244 (137–378) mg m⁻² d⁻¹ | 249 (142–382) | 92 | 2.64 (1.48–4.09) | 2.69 |
+| Jun–Sep total (24 h) | 324 Gg (182–502) | 420 Gg (240–646) | 63 Gg (54–73 across years) | 5.1 (2.9–7.9) | 6.6 |
+| Jun–Sep, daylight only (night = 0) | 192 | 249 | 63 | 3.0 | 3.9 |
+| annual (ours winter = 0) | 324; May–Oct 420 | 420; May–Oct 545 | 106 Gg (94–113) | 3.1; 4.0 | 4.0; 5.1 |
+| wetland area | 1.08 M ha | 1.38 M ha | 0.56 M ha (WAD2M) | 1.9 | 2.5 |
+| Jun–Sep flux per m² wetland | 246 (138–380) mg m⁻² d⁻¹ | 250 (142–384) | 92 | 2.66 (1.50–4.11) | 2.70 |
 
-* **With 24 h flux, flux per m² is now the larger part of the gap**: area
-  share of the log gap = 0.38 for P ≥ 0.5 (ΣP 0.46; it was 0.57 / 0.64 with
-  night = 0). The flux-per-m² ratio's bootstrap interval (1.48–4.09) no
-  longer includes 1. Across the 12 Jun–Sep 24 h scenarios, ours is
-  303–539 Gg, 4.8–8.5× UpCH4; the P ≥ 0.5 headline is the low end.
+* **With 24 h flux, flux per m² is the larger part of the gap**: area share
+  of the log gap = 0.40 for P ≥ 0.5 (ΣP 0.47; it was 0.57 / 0.64 with
+  night = 0 and the NWI-vegetated extent). The flux-per-m² ratio's bootstrap
+  interval (1.50–4.11) doesn't include 1. Across the 12 Jun–Sep 24 h
+  scenarios, ours is 324–564 Gg, 5.1–8.9× UpCH4; the P ≥ 0.5 headline is the
+  low end.
 * UpCH4 puts 22% of NY's annual CH4 in Nov–Apr. Our winter-zero annual
   figure leaves that out.
 * **By ecoregion (P ≥ 0.5, 24 h):**
   * Eastern Great Lakes Lowlands: flux per m² matches UpCH4's (1.03×), so
-    its whole gap (2.6×) is wetland area (2.5×).
-  * Northeastern Highlands: area is close to WAD2M (1.17×), so its gap (4.7×)
+    its whole gap (2.7×) is wetland area (2.6×).
+  * Northeastern Highlands: area is close to WAD2M (1.26×), so its gap (5.1×)
     is mostly flux per m² (4.0×).
-  * Northern Allegheny Plateau and Northeastern Coastal Zone: area 1.5–2.1×,
+  * Northern Allegheny Plateau and Northeastern Coastal Zone: area 1.7–2.3×,
     flux per m² 4.1–4.5×.
 * **Our median visit is close to UpCH4; our mean is 4× it.** At the same
   cell and calendar month, with 24 h flux, the medians are 81 (ours) and 90
@@ -176,10 +191,10 @@ independent reference. 219 cells at least half in NY.
 
 | pair, per 0.25° cell | Spearman ρ | median ratio | ratio of totals |
 |---|---|---|---|
-| ours P ≥ 0.5 vs. WAD2M | 0.29 | 2.63 | 1.65 |
-| ours P ≥ 0.5 vs. NWI | 0.88 | 1.39 | 1.26 |
-| ours ΣP vs. WAD2M | 0.27 | 3.49 | 2.10 |
-| ours ΣP vs. NWI | 0.86 | 1.74 | 1.61 |
+| ours P ≥ 0.5 vs. WAD2M | 0.29 | 2.85 | 1.76 |
+| ours P ≥ 0.5 vs. NWI | 0.88 | 1.46 | 1.35 |
+| ours ΣP vs. WAD2M | 0.28 | 3.72 | 2.22 |
+| ours ΣP vs. NWI | 0.87 | 1.84 | 1.70 |
 | WAD2M vs. NWI | 0.37 | 0.57 | 0.77 |
 
 * **Our map puts wetland where NWI does. WAD2M mostly doesn't.** That
@@ -189,12 +204,15 @@ independent reference. 219 cells at least half in NY.
 
   | | ours | NWI | WAD2M | ours − WAD2M | ours − NWI | NWI − WAD2M | share of gap above NWI |
   |---|---|---|---|---|---|---|---|
-  | P ≥ 0.5 | 0.95 | 0.76 | 0.58 | 0.38 | 0.20 | 0.18 | 53% |
-  | ΣP | 1.22 | 0.76 | 0.58 | 0.64 | 0.46 | 0.18 | 72% |
+  | P ≥ 0.5 | 1.02 | 0.76 | 0.58 | 0.44 | 0.26 | 0.18 | 60% |
+  | ΣP | 1.29 | 0.76 | 0.58 | 0.71 | 0.53 | 0.18 | 75% |
 
-  With the mapped extent, the area gap to WAD2M is about half wetland our map
-  finds beyond NWI and half wetland NWI has that WAD2M misses. Of the
-  P ≥ 0.5 extent, 0.45 M ha (47%) has no NWI polygon (ΣP: 0.73 M ha, 60%).
+  "NWI" here is NWI vegetated wetland, so ours − NWI now includes the
+  0.06 M ha of map wetland inside NWI lake/river/pond polygons. With the
+  mapped extent, 60% of the area gap to WAD2M is wetland our map finds
+  beyond NWI vegetated polygons and 40% is wetland NWI has that WAD2M
+  misses. Of the P ≥ 0.5 extent, 0.45 M ha (45%) has no NWI polygon (ΣP:
+  0.73 M ha, 57%).
 * **Where ours exceeds WAD2M most:** the St. Lawrence and Lake Ontario
   lowlands (Squeak Brook, Three Mile Creek, Pike Creek, Oswegatchie,
   Madrid–Grass River, Great Chazy) and the western Adirondack foothills.
@@ -213,8 +231,8 @@ independent reference. 219 cells at least half in NY.
   * Outside-NWI land is 29% of ΣP on the test patches but 60% statewide, so
     the test set covers it thinly.
 * The log ratio is driven by WAD2M, not by our map (ρ with WAD2M fraction
-  −0.90 for P ≥ 0.5, −0.93 for ΣP). Its positive correlate is the share of
-  ours outside NWI (ρ = 0.29 / 0.33).
+  −0.91 for P ≥ 0.5, −0.94 for ΣP). Its positive correlate is the share of
+  ours outside NWI (ρ = 0.31 / 0.36).
 * **Not quantified:**
   * chamber vs. eddy covariance footprint
   * UpCH4 having few training towers in northeastern forested wetlands
@@ -336,6 +354,10 @@ permutations). Results are still to be added.
 ## Open questions and next steps
 
 * **Upscaling, still to do:**
+  * Saline marsh with no NWI estuarine polygon can't be excluded with the
+    current inputs. A salinity or tidal layer (e.g. NOAA C-CAP estuarine
+    classes, or a distance-to-tidal-water buffer on Long Island) would close
+    that gap.
   * Decide whether to report a cold-season share next to the winter-zero
     annual total. Diel: the 24 h assumption is applied (2026-12-02); night = 0 is the lower-bound sensitivity.
   * Check with Level IV ecoregions whether the neighbor assignments make

@@ -19,7 +19,7 @@ execute:
 ## Purpose and design
 
 This notebook turns the 48 chamber sites and the production wetland map into a
-statewide CH4 estimate for vegetated freshwater wetlands. The design was decided
+statewide CH4 estimate for freshwater wetlands. The design was decided
 on 2026-11-28 and is documented in `README.md` ("CH4 upscaling"):
 
 $$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D_{eco}$$
@@ -27,9 +27,16 @@ $$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D_{eco}$$
 * $\bar F_{eco}$: **arithmetic mean** flux of the ecoregion. It comes from a
   hierarchical bootstrap (sites, then visits within a site), so it is never
   back-transformed from the log scale.
-* $A_{eco}$: wetland area from step 1 (`GHG_Upscale_Area.R`), vegetated
-  freshwater wetland only (NWI water, pond and estuarine/marine pixels
-  excluded). It is reported two ways, side by side: the **mapped extent**
+* $A_{eco}$: wetland area from step 1 (`GHG_Upscale_Area.R`). Since
+  2026-12-02 this is every pixel the map calls (vegetated) wetland, whatever
+  NWI class lies under it, **except saline ones**: pixels in NWI Estuarine
+  and Marine Wetland or Estuarine and Marine Deepwater polygons are excluded,
+  because salinity suppresses CH4 and no site is tidal. The map was trained
+  on vegetated wetland vs. upland, so a wetland pixel inside an NWI lake,
+  river or pond polygon is taken as vegetated wetland that NWI coded as
+  water. Sensitivities: the earlier NWI-vegetated-only extent (NWI water and
+  pond excluded) and the full extent including estuarine pixels. The area is
+  reported two ways, side by side: the **mapped extent**
   (pixels with calibrated P ≥ 0.5 of the 1 m p027 map, the headline) and the
   **expected area** ΣP.
 * $D$: flux-hours in the season. Since 2026-12-02 the main case uses the
@@ -89,7 +96,9 @@ TEST_CSV   <- here("Data/Upscale/test_eco_patch.csv")
 UPCH4_NC   <- here("Data/OtherGHG/upch4_v04_m1_mgCH4m2day_Aw.nc")
 OUT_DIR    <- here("Data/Upscale")
 
-KEEP_NWI <- c("none", "other", "fsw", "emw")  # vegetated freshwater + no NWI polygon
+KEEP_NWI <- c("none", "other", "fsw", "emw", "water", "pond")  # all map wetland except saline (2026-12-02)
+VEG_NWI  <- c("none", "other", "fsw", "emw")  # sensitivity: earlier NWI-vegetated-only extent
+EST_NWI  <- c("estuarine_wet", "estuarine_water")  # saline NWI classes, excluded
 MG_PER_MMOL <- 16.04                          # CH4 molar mass, mg per mmol
 SEASON_MAIN_DAYS <- 122                       # Jun 1 - Sep 30
 DIEL <- c("24h", "day")                       # 24h: night = day (main); day: night flux = 0
@@ -173,11 +182,12 @@ eco_tbl <- eco_poly |>
   mutate(sampled = Ecoregion %in% names(V))
 stopifnot(sum(eco_tbl$sampled) == 4)
 
-area_px <- read.csv(AREA_CSV, colClasses = c(huc12 = "character", pbin = "character")) |>
-  filter(nwi %in% KEEP_NWI, pbin != "unmapped") |>
+area_all <- read.csv(AREA_CSV, colClasses = c(huc12 = "character", pbin = "character")) |>
+  filter(pbin != "unmapped") |>
   mutate(pb = as.integer(pbin), n_px = as.numeric(n_px))
+stopifnot(all(area_all$nwi %in% c(KEEP_NWI, EST_NWI)), "estuarine_water" %in% area_all$nwi)
 
-huc_major <- area_px |>
+huc_major <- area_all |>
   filter(eco != 0) |>
   group_by(huc12, eco) |>
   summarise(n = sum(n_px), .groups = "drop_last") |>
@@ -185,11 +195,12 @@ huc_major <- area_px |>
   ungroup() |>
   select(huc12, eco_major = eco)
 
-area_px <- area_px |>
+area_all <- area_all |>
   left_join(huc_major, by = "huc12") |>
   mutate(eco = if_else(eco == 0, eco_major, eco),
          band = cut(pb, BAND_BREAKS, labels = BAND_LABELS))
-stopifnot(!anyNA(area_px$eco))
+stopifnot(!anyNA(area_all$eco))
+area_px <- filter(area_all, nwi %in% KEEP_NWI)
 
 ## ΣP by ecoregion x probability band (m2), the basis for every area definition
 area_band <- area_px |>
@@ -211,7 +222,29 @@ area_eco |>
   kable(digits = c(0, 0, 0, 1, 1, 1, 3, 3, 2),
         col.names = c("code", "ecoregion", "sampled", "ΣP (k ha)", "ΣP, P ≥ 0.10 (k ha)",
                       "P ≥ 0.5 (k ha)", "share of ΣP", "share of P ≥ 0.5", "P ≥ 0.5 ÷ ΣP"),
-        caption = "Vegetated freshwater wetland area by ecoregion")
+        caption = "Wetland area by ecoregion (map wetland, saline NWI classes excluded)")
+
+## P >= 0.5 extent for the two NWI-based sensitivities
+area_eco <- area_all |>
+  group_by(eco) |>
+  summarise(A_p50_veg = sum(n_px[pb >= 10 & nwi %in% VEG_NWI]),
+            A_p50_est = sum(n_px[pb >= 10]), .groups = "drop") |>
+  right_join(area_eco, by = "eco") |>
+  relocate(A_p50_veg, A_p50_est, .after = A_p50)
+```
+
+What the P ≥ 0.5 extent is made of, by NWI class under the pixel:
+
+```{r area-nwi}
+area_all |>
+  group_by(nwi) |>
+  summarise(p50_Mha = sum(n_px[pb >= 10]) / 1e10, sumP_Mha = sum(sum_p) / 1e10, .groups = "drop") |>
+  mutate(used = if_else(nwi %in% KEEP_NWI, "yes", "no (saline)"),
+         share_p50 = p50_Mha / sum(p50_Mha)) |>
+  arrange(desc(p50_Mha)) |>
+  kable(digits = c(0, 4, 4, 0, 3), caption = "Map wetland by NWI class (M ha)")
+cat(sprintf("P>=0.5 (M ha): used %.3f; NWI-vegetated-only sensitivity %.3f; incl. estuarine %.3f\n",
+            sum(area_eco$A_p50) / 1e10, sum(area_eco$A_p50_veg) / 1e10, sum(area_eco$A_p50_est) / 1e10))
 ```
 
 ```{r area-totals}
@@ -492,6 +525,8 @@ area_defs <- list(
   sumP      = list(point = area_eco$A_sumP,   boot = NULL),
   sumP_p10  = list(point = area_eco$A_sumP10, boot = NULL),
   p50       = list(point = area_eco$A_p50,    boot = NULL),
+  p50_veg   = list(point = area_eco$A_p50_veg, boot = NULL),
+  p50_est   = list(point = area_eco$A_p50_est, boot = NULL),
   sumP_corr = list(point = A_corr_point,      boot = A_corr_boot)
 )
 
@@ -577,7 +612,9 @@ one <- \(m = "main", a = HEADLINE_AREA, s = "JJAS", d = HEADLINE_DIEL)
   filter(scen, method == m, area == a, season == s, diel == d)
 area_change_lbl <- c(sumP = "area: ΣP (expected area)", p50 = "area: P ≥ 0.5 (mapped extent)",
                      sumP_p10 = "area: ΣP with P < 0.10 set to 0",
-                     sumP_corr = "area: ΣP test-corrected (upper)")
+                     sumP_corr = "area: ΣP test-corrected (upper)",
+                     p50_veg = "area: P ≥ 0.5, NWI vegetated only (no NWI water/pond)",
+                     p50_est = "area: P ≥ 0.5 incl. estuarine/marine")
 oat <- bind_rows(
   main |> mutate(label = sprintf("main: %s, Jun–Sep, own-site flux, %s", AREA_LABEL[HEADLINE_AREA], DIEL_LABEL[HEADLINE_DIEL])),
   one(m = "neighbor") |> mutate(label = "unsampled = neighbor"),

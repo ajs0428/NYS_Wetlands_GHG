@@ -10,15 +10,18 @@
 # inside each HUC12 polygon, cross-classified by
 #   eco    EPA L3 ecoregion (US_L3CODE; 0 = outside every ecoregion polygon)
 #   nwi    NWI class, same coding as NYS_Wetlands_Prod/Analysis/compare_sources.R
-#          none / other / water (Lake, Riverine, Estuarine and Marine Deepwater)
-#          / pond (Freshwater Pond: PUB/PAB/PUS) / estuarine_wet / fsw / emw.
-#          Where NWI polygons overlap, the later code in that list wins.
+#          none / other / water (Lake, Riverine) / estuarine_water (Estuarine
+#          and Marine Deepwater) / pond (Freshwater Pond: PUB/PAB/PUS) /
+#          estuarine_wet / fsw / emw. Where NWI polygons overlap, the later
+#          code in that list wins. estuarine_water was split out of water on
+#          2026-12-02 (saline, excluded from the upscaling); HUC12s without
+#          such polygons give the same table as before.
 #   pbin   calibrated P(WET) in 0.05 bins (0 = [0, 0.05) ... 19 = [0.95, 1]),
 #          or "unmapped" (NaN: a predictor band was missing)
 # and records n_px (pixels = m^2) and sum_p (sum of P(WET) = expected m^2 of
 # wetland). Expected area, thresholded area (pbin >= 10), probability-band
-# breakdowns and the exclusions decided for the upscaling (NWI water, pond and
-# estuarine_wet; vegetated freshwater wetland only) are all filters on this
+# breakdowns and the exclusions decided for the upscaling (since 2026-12-02:
+# every map wetland pixel except NWI estuarine_wet and estuarine_water) are all filters on this
 # table, so nothing here needs re-running when those choices change.
 #
 # Steps (run any subset):
@@ -81,13 +84,15 @@ stopifnot(dir.exists(PRED_SET), file.exists(ECO_GPKG), file.exists(NWI_GPKG), fi
 dir.create(OUT, showWarnings = FALSE, recursive = TRUE)
 dir.create(TMP, showWarnings = FALSE, recursive = TRUE)
 
-NWI_LV   <- c("none", "other", "water", "pond", "estuarine_wet", "fsw", "emw")
+NWI_LV   <- c("none", "other", "water", "estuarine_water", "pond", "estuarine_wet", "fsw", "emw")
 NWI_CODE <- c("Other" = 1L,
-              "Lake" = 2L, "Riverine" = 2L, "Estuarine and Marine Deepwater" = 2L,
-              "Freshwater Pond" = 3L,
-              "Estuarine and Marine Wetland" = 4L,
-              "Freshwater Forested/Shrub Wetland" = 5L,
-              "Freshwater Emergent Wetland" = 6L)
+              "Lake" = 2L, "Riverine" = 2L,
+              "Estuarine and Marine Deepwater" = 3L,
+              "Freshwater Pond" = 4L,
+              "Estuarine and Marine Wetland" = 5L,
+              "Freshwater Forested/Shrub Wetland" = 6L,
+              "Freshwater Emergent Wetland" = 7L)
+N_NWI    <- length(NWI_LV)
 LABEL_LV <- c("WET", "UPL", "ignored")      # MOD_CLASS 0-2 -> WET, 3 -> UPL, NaN -> ignored
 N_PBIN   <- 21L                             # 0..19 probability bins, 20 = unmapped
 PBIN_LV  <- c(as.character(0:19), "unmapped")
@@ -193,7 +198,7 @@ area_one_huc <- function(h, f, hpoly) {
   nwi <- burn(nwi_in(e), tpl, field = "code", fun = "max", filename = tf[2])
   eco <- burn(eco_in(e), tpl, field = "idx", filename = tf[3])
 
-  nb <- N_ECO * 7L * N_PBIN
+  nb <- N_ECO * N_NWI * N_PBIN
   acc <- list(n = numeric(nb), s = numeric(nb))
   stk <- c(inh, nwi, eco)
   readStart(m); readStart(stk)
@@ -205,10 +210,10 @@ area_one_huc <- function(h, f, hpoly) {
     sv <- readValues(stk, row = rb, nrows = n, mat = TRUE)
     keep <- sv[, 1] == 1
     p <- pv[keep]
-    code <- (sv[keep, 3] * 7L + sv[keep, 2]) * N_PBIN + pbin_of(p)
+    code <- (sv[keep, 3] * N_NWI + sv[keep, 2]) * N_PBIN + pbin_of(p)
     acc <- accumulate(acc, code, p)
   }
-  g <- expand.grid(pbin = 0:(N_PBIN - 1L), nwi = 0:6, eco = 0:(N_ECO - 1L))   # code + 1 order
+  g <- expand.grid(pbin = 0:(N_PBIN - 1L), nwi = 0:(N_NWI - 1L), eco = 0:(N_ECO - 1L))   # code + 1 order
   out <- data.frame(huc12 = h, eco = ECO_LV[g$eco + 1], nwi = NWI_LV[g$nwi + 1],
                     pbin = PBIN_LV[g$pbin + 1], n_px = acc$n, sum_p = round(acc$s, 3))
   out[out$n_px > 0, ]
@@ -264,8 +269,8 @@ step_test <- function() {
   if (length(miss)) stop("test HUC12s without a probability raster: ", paste(miss, collapse = ", "))
   log_msg("test: %d patches in %d HUC12s", nrow(pat), length(unique(pat$huc12)))
 
-  nb <- 3L * N_ECO * 7L * N_PBIN
-  g <- expand.grid(pbin = 0:(N_PBIN - 1L), nwi = 0:6, eco = 0:(N_ECO - 1L), label = 0:2)
+  nb <- 3L * N_ECO * N_NWI * N_PBIN
+  g <- expand.grid(pbin = 0:(N_PBIN - 1L), nwi = 0:(N_NWI - 1L), eco = 0:(N_ECO - 1L), label = 0:2)
   rows <- lapply(seq_len(nrow(pat)), function(i) {
     p <- rast(file.path(PATCH_DIR, pat$patch[i]))
     if (!"MOD_CLASS" %in% names(p)) stop(pat$patch[i], " has no MOD_CLASS band")
@@ -278,7 +283,7 @@ step_test <- function() {
     lv <- values(lab)[, 1]
     lv <- ifelse(is.na(lv), 2L, ifelse(round(lv) <= 2, 0L, 1L))
     pv <- values(m)[, 1]
-    code <- ((lv * N_ECO + values(eco)[, 1]) * 7L + values(nwi)[, 1]) * N_PBIN + pbin_of(pv)
+    code <- ((lv * N_ECO + values(eco)[, 1]) * N_NWI + values(nwi)[, 1]) * N_PBIN + pbin_of(pv)
     acc <- accumulate(list(n = numeric(nb), s = numeric(nb)), code, pv)
     d <- data.frame(patch = pat$patch[i], huc12 = pat$huc12[i], label = LABEL_LV[g$label + 1],
                     eco = ECO_LV[g$eco + 1], nwi = NWI_LV[g$nwi + 1], pbin = PBIN_LV[g$pbin + 1],
