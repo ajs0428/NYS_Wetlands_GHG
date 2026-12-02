@@ -69,7 +69,7 @@ OUT_DIR    <- here("Data/Upscale")
 
 KEEP_NWI <- c("none", "other", "fsw", "emw")
 MG_PER_MMOL <- 16.04
-source(here("R_Code_Analysis/upscale_daylength.R"))   # night flux = 0: daily = hourly x day length
+source(here("R_Code_Analysis/upscale_daylength.R"))   # for the night flux = 0 sensitivity: daily = hourly x day length
 JJAS <- 6:9
 MIN_NY_COVER <- 0.5     # grid check: cells at least half inside NY land
 
@@ -189,17 +189,20 @@ area_eco <- boot$area_eco
 HEADLINE_AREA <- boot$headline_area                 # "p50" (mapped extent)
 AREA_LABEL <- boot$area_label                       # p50, sumP
 AREA_COL <- boot$area_col                           # column of area_eco for each
-stopifnot(!is.null(HEADLINE_AREA))
-pick <- \(m, a, s, d = "day") filter(scen, method == m, area == a, season == s, diel == d)
-ours_rng <- scen |> filter(season == "JJAS", diel == "day") |> summarise(lo = min(point), hi = max(point))
+HEADLINE_DIEL <- boot$headline_diel                 # "24h" (night = day) since 2026-12-02
+DIEL_LABEL <- boot$diel_label
+stopifnot(!is.null(HEADLINE_AREA), !is.null(HEADLINE_DIEL))
+ALT_DIEL <- setdiff(names(DIEL_LABEL), HEADLINE_DIEL)  # "day" (night flux = 0)
+pick <- \(m, a, s, d = HEADLINE_DIEL) filter(scen, method == m, area == a, season == s, diel == d)
+ours_rng <- scen |> filter(season == "JJAS", diel == HEADLINE_DIEL) |> summarise(lo = min(point), hi = max(point))
 
 cmp <- map_dfr(names(AREA_LABEL), \(a) {
-  jjas <- pick("main", a, "JJAS"); h24 <- pick("main", a, "JJAS", "24h"); mo <- pick("main", a, "MJJASO")
+  jjas <- pick("main", a, "JJAS"); alt <- pick("main", a, "JJAS", ALT_DIEL); mo <- pick("main", a, "MJJASO")
   tribble(
     ~comparison, ~ours, ~ours_lo, ~ours_hi, ~UpCH4, ~UpCH4_lo, ~UpCH4_hi,
     "Jun–Sep (like for like)", jjas$point, jjas$lo, jjas$hi,
       up_jjas, min(up_year$JJAS), max(up_year$JJAS),
-    "Jun–Sep, ours with night = day (24 h)", h24$point, h24$lo, h24$hi,
+    paste0("Jun–Sep, ours ", DIEL_LABEL[ALT_DIEL]), alt$point, alt$lo, alt$hi,
       up_jjas, min(up_year$JJAS), max(up_year$JJAS),
     "Annual: ours winter = 0, Jun–Sep only", jjas$point, jjas$lo, jjas$hi,
       up_ann, min(up_year$annual), max(up_year$annual),
@@ -210,9 +213,9 @@ cmp <- map_dfr(names(AREA_LABEL), \(a) {
 cmp |>
   mutate(area = AREA_LABEL[area]) |>
   kable(digits = c(0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2),
-        caption = "Gg CH4. Ours: main flux (night flux = 0 unless noted) with 95% bootstrap interval. UpCH4: 2001–2018 mean with min–max over years. Ratio interval: ours' interval ÷ UpCH4 mean")
-cat(sprintf("Across the 12 Jun-Sep night = 0 scenarios, ours spans %.0f-%.0f Gg (%.1f-%.1fx UpCH4)\n",
-            ours_rng$lo, ours_rng$hi, ours_rng$lo / up_jjas, ours_rng$hi / up_jjas))
+        caption = sprintf("Gg CH4. Ours: main flux (%s unless noted) with 95%% bootstrap interval. UpCH4: 2001–2018 mean with min–max over years. Ratio interval: ours' interval ÷ UpCH4 mean", DIEL_LABEL[HEADLINE_DIEL]))
+cat(sprintf("Across the 12 Jun-Sep %s scenarios, ours spans %.0f-%.0f Gg (%.1f-%.1fx UpCH4)\n",
+            DIEL_LABEL[HEADLINE_DIEL], ours_rng$lo, ours_rng$hi, ours_rng$lo / up_jjas, ours_rng$hi / up_jjas))
 ```
 
 ## 3. Area × flux decomposition
@@ -228,7 +231,7 @@ ratio_F) is the 95% bootstrap interval of the ecoregion fluxes.
 
 ```{r decomp}
 wad_area <- sapply(names(cover), \(p) global(wad * cell_m2 * cover[[p]], "sum", na.rm = TRUE)[1, 1])
-H_main <- boot$H[area_eco$Ecoregion, "JJAS", "day"]          # night flux = 0
+H_main <- boot$H[area_eco$Ecoregion, "JJAS", HEADLINE_DIEL]  # 24 h (night = day)
 E_boot_eco <- \(A) sweep(boot$F_boot$main, 2, MG_PER_MMOL * A * H_main / 1e12, `*`)   # draws x eco, Gg
 
 dec <- map_dfr(names(AREA_LABEL), \(a) {
@@ -528,8 +531,8 @@ visits <- st_read(SITES_GPKG, quiet = TRUE) |>
   mutate(date = as.Date(Date, "%m/%d/%y"),
          month = as.integer(format(date, "%m")),
          daylen = daylength_h(st_coordinates(geom)[, 2], as.integer(format(date, "%j"))),
-         F_ours = CH4_avg * MG_PER_MMOL * daylen,          # night flux = 0
-         F_ours_24h = CH4_avg * MG_PER_MMOL * 24)
+         F_ours = CH4_avg * MG_PER_MMOL * 24,              # main: 24 h (night = day)
+         F_ours_daylen = CH4_avg * MG_PER_MMOL * daylen)   # sensitivity: night flux = 0
 cid <- cellFromXY(up[[1]], st_coordinates(visits))
 pw <- values(clim) / values(wad)[, 1]                  # per m2 of wetland, cells x months
 visits$F_up <- pw[cbind(cid, visits$month)]
@@ -561,9 +564,11 @@ side. This notebook doesn't quantify them:
   forested/shrub wetland is most of NY's mapped wetland. The grid check above
   shows whether the gap is everywhere or concentrated in a few cells.
 * **Flux per m², ours higher.**
-  * Chamber fluxes are daytime only. With night flux = 0 (main), our totals
-    are a lower bound on the diel cycle. Night = day (24 h) is the upper
-    bound. The diel table in §2 shows how much of the gap this assumption
+  * Chamber fluxes are daytime only. The main case applies them over the
+    full 24 h (night = day). If CH4 flux drops at night (lower temperature,
+    no plant-mediated transport driven by stomatal conductance), this is an
+    upper bound on the diel cycle; night flux = 0 is the lower bound. The
+    diel row in the §2 table shows how much of the gap this assumption
     accounts for.
   * Chambers sample the wetland itself. An eddy covariance footprint mixes
     wetter and drier patches.
@@ -581,6 +586,6 @@ write.csv(dec, file.path(OUT_DIR, "upch4_comparison_ecoregion.csv"), row.names =
 write.csv(cmp, file.path(OUT_DIR, "upch4_comparison_totals.csv"), row.names = FALSE)
 write.csv(up_year, file.path(OUT_DIR, "upch4_ny_by_year.csv"), row.names = FALSE)
 write.csv(grid, file.path(OUT_DIR, "upch4_grid_wetland_fraction.csv"), row.names = FALSE)   # includes NWI and the disagreement columns
-write.csv(select(site_cmp, Site_ID, Round_Number, month, daylen, Wetland_Type, Ecoregion_EPA, F_ours, F_ours_24h, F_up, wad),
+write.csv(select(site_cmp, Site_ID, Round_Number, month, daylen, Wetland_Type, Ecoregion_EPA, F_ours, F_ours_daylen, F_up, wad),
           file.path(OUT_DIR, "upch4_site_flux.csv"), row.names = FALSE)
 ```

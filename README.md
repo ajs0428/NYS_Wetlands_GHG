@@ -54,7 +54,7 @@ Decisions made 2026-11-28. Statewide CH4 is estimated by ecoregion as
 
 $$E_{eco} = \bar F_{eco} \times A_{eco} \times H_{eco}, \qquad A_{eco} = \sum_i P_i \cdot 1\,\text{m}^2$$
 
-where $\bar F_{eco}$ is the arithmetic mean hourly flux for the ecoregion, $H_{eco}$ the flux-hours in the season (day length summed over its days, night flux = 0), and $A_{eco}$ is the wetland area. Since 2026-12-01 the headline area is the **mapped extent** $A_{eco} = \#\{i : P_i \ge 0.5\} \cdot 1\,\text{m}^2$, with the expected area $\sum P_i$ (shown above) reported alongside with the same statistics. $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
+where $\bar F_{eco}$ is the arithmetic mean hourly flux for the ecoregion, $H_{eco}$ the flux-hours in the season (24 h per day since 2026-12-02; day length only in the night flux = 0 sensitivity), and $A_{eco}$ is the wetland area. Since 2026-12-01 the headline area is the **mapped extent** $A_{eco} = \#\{i : P_i \ge 0.5\} \cdot 1\,\text{m}^2$, with the expected area $\sum P_i$ (shown above) reported alongside with the same statistics. $P_i$ is the calibrated wetland probability of each 1 m pixel of the production map (`NYS_Wetlands_Prod`, `p027_focal_bin_p21` 3-seed ensemble, `ensemble_cal/`). Flux is constant within an ecoregion, so no per-pixel flux raster is needed. The map step only sums probability.
 
 ### Steps and scripts
 
@@ -92,7 +92,7 @@ Five EPA ecoregions have no sites (North Central Appalachians, Erie Drift Plain,
 
 ### Season and units
 
-Fluxes are in mmol CH4 m⁻² h⁻¹ (× 16.04 mg mmol⁻¹). Chambers were run in daytime only, and **nighttime flux is taken as 0** (decided 2026-11-28). Daily flux = hourly flux × day length, from sunrise to sunset at the ecoregion's latitude (`R_Code_Analysis/upscale_daylength.R`, CBM model). That is 14.0–14.3 h on average over Jun–Sep, so the totals are about 0.59 of what 24 h would give. Night = day (24 h) is kept as an upper-bound sensitivity. Nearly all visits were in Jun–Sep.
+Fluxes are in mmol CH4 m⁻² h⁻¹ (× 16.04 mg mmol⁻¹). Chambers were run in daytime only. **Since 2026-12-02 the main case uses the full 24 h day** (night flux = day flux), following reviewer feedback; daily flux = hourly flux × 24. The earlier main case (decided 2026-11-28), **nighttime flux = 0**, is kept as a lower-bound sensitivity: daily flux = hourly flux × day length, from sunrise to sunset at the ecoregion's latitude (`R_Code_Analysis/upscale_daylength.R`, CBM model). That is 14.0–14.3 h on average over Jun–Sep, so night = 0 gives about 0.59 of the 24 h totals. `HEADLINE_DIEL` in `GHG_Upscale_CH4.qmd` switches between them. Nearly all visits were in Jun–Sep.
 - **Main season: Jun–Sep, 122 days.** Emissions outside the season are taken as 0, which makes annual totals a lower bound for the cold season.
 - **Sensitivity: May–Oct**, with May and October scaled down to reflect lower shoulder-month flux. UpCH4 puts May and October at about half the July–August rate in NY.
 

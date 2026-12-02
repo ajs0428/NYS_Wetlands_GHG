@@ -32,13 +32,14 @@ $$E = \sum_{eco} \bar F_{eco} \times A_{eco} \times D_{eco}$$
   excluded). It is reported two ways, side by side: the **mapped extent**
   (pixels with calibrated P ≥ 0.5 of the 1 m p027 map, the headline) and the
   **expected area** ΣP.
-* $D$: flux-hours in the season. Chambers were run in daytime only, and
-  **nighttime flux is taken as 0** (decided 2026-11-28). Each day therefore
-  contributes its day length (sunrise to sunset at the ecoregion's latitude),
-  not 24 h. Jun–Sep is the main season, with zero flux outside it. May–Oct is
-  the sensitivity case, with May and October scaled down by UpCH4's NY
-  seasonal cycle. A 24 h version (night flux = day flux) is kept as a
-  sensitivity.
+* $D$: flux-hours in the season. Since 2026-12-02 the main case uses the
+  **full 24 h day**: the daytime chamber flux is taken to hold at night too
+  (night flux = day flux). The earlier main case, nighttime flux = 0 (each
+  day contributes only its day length, sunrise to sunset at the ecoregion's
+  latitude), is kept as a lower-bound sensitivity. `HEADLINE_DIEL` switches
+  between them. Jun–Sep is the main season, with zero flux outside it.
+  May–Oct is the sensitivity case, with May and October scaled down by
+  UpCH4's NY seasonal cycle.
 
 Unsampled ecoregions (5 of 9):
 
@@ -91,13 +92,17 @@ OUT_DIR    <- here("Data/Upscale")
 KEEP_NWI <- c("none", "other", "fsw", "emw")  # vegetated freshwater + no NWI polygon
 MG_PER_MMOL <- 16.04                          # CH4 molar mass, mg per mmol
 SEASON_MAIN_DAYS <- 122                       # Jun 1 - Sep 30
-DIEL <- c("day", "24h")                       # day: night flux = 0 (main); 24h: night = day
+DIEL <- c("24h", "day")                       # 24h: night = day (main); day: night flux = 0
 N_BOOT <- 5000
 
 ## Area definitions reported side by side; HEADLINE_AREA is the "main" one
 HEADLINE_AREA <- "p50"
 AREA_LABEL <- c(p50 = "P ≥ 0.5 (mapped extent)", sumP = "ΣP (expected area)")
 AREA_COL <- c(p50 = "A_p50", sumP = "A_sumP")
+
+## Diel assumption for the main estimate (2026-12-02: full 24 h; "day" = night flux 0)
+HEADLINE_DIEL <- "24h"
+DIEL_LABEL <- c(`24h` = "24 h (night = day)", day = "daylight only (night = 0)")
 
 ## Probability bands used for the area summaries and the test-patch correction
 BAND_BREAKS <- c(-1, 0, 1, 4, 9, 13, 17, 19)  # on pbin = floor(20 P)
@@ -334,13 +339,13 @@ cat(sprintf("May = %.2f, Oct = %.2f of the Jun-Sep daily rate -> May-Oct = %.1f 
 seasons <- c(JJAS = SEASON_MAIN_DAYS, MJJASO = SEASON_MJJASO_DAYS)
 ```
 
-### Flux-hours per season (night flux = 0)
+### Flux-hours per season
 
-For each day of the season, the flux runs for that day's length at the
-ecoregion's centroid latitude (sunrise to sunset; `upscale_daylength.R`). May
-and October days keep their shoulder weights. `H[eco, season, diel]` is the
-number of flux-hours. The `24h` version is the earlier assumption, kept as a
-sensitivity.
+`H[eco, season, diel]` is the number of flux-hours. In the main `24h` version
+every day of the season counts 24 h. In the `day` sensitivity (night flux =
+0), each day counts only its length at the ecoregion's centroid latitude
+(sunrise to sunset; `upscale_daylength.R`). May and October days keep their
+shoulder weights in both.
 
 ```{r flux-hours}
 eco_pts <- eco_poly |>
@@ -367,7 +372,7 @@ tibble(Ecoregion = area_eco$Ecoregion, lat = lat_of,
        `Jun–Sep mean day length (h)` = H[, "JJAS", "day"] / SEASON_MAIN_DAYS,
        `flux-hours Jun–Sep` = H[, "JJAS", "day"], `flux-hours May–Oct` = H[, "MJJASO", "day"],
        `fraction of 24 h` = H[, "JJAS", "day"] / H[, "JJAS", "24h"]) |>
-  kable(digits = c(0, 2, 2, 0, 0, 3), caption = "Flux-hours with night flux = 0")
+  kable(digits = c(0, 2, 2, 0, 0, 3), caption = "Flux-hours in the daylight-only sensitivity (night flux = 0). The main 24 h case has 2928 h in Jun–Sep")
 ```
 
 ## 4. Ecoregion fluxes: hierarchical bootstrap
@@ -477,7 +482,7 @@ flux_tbl |>
 ## 5. Statewide totals
 
 Each scenario combines a flux version, an area definition, a season and a
-diel assumption (`day`: night flux = 0, main; `24h`: night = day). Flux
+diel assumption (`24h`: night = day, main; `day`: night flux = 0). Flux
 uncertainty is the bootstrap. For the upper-bound area, the test-patch ratios
 are bootstrapped too, paired draw by draw with the flux draws. The other area
 definitions are fixed numbers.
@@ -509,10 +514,11 @@ scen <- expand_grid(method = names(F_boot), area = names(area_defs), season = na
     hi = map_dbl(draws, quantile, 0.975)
   )
 
-main <- scen |> filter(method == "main", area == HEADLINE_AREA, season == "JJAS", diel == "day")
-for (a in names(AREA_LABEL)) with(filter(scen, method == "main", area == a, season == "JJAS", diel == "day"),
-  cat(sprintf("%s%s, Jun-Sep, main flux, night = 0: %.1f Gg CH4 (95%% interval %.1f-%.1f)\n",
-              if (a == HEADLINE_AREA) "MAIN ESTIMATE: " else "", AREA_LABEL[a], point, lo, hi)))
+main <- scen |> filter(method == "main", area == HEADLINE_AREA, season == "JJAS", diel == HEADLINE_DIEL)
+for (d in DIEL) for (a in names(AREA_LABEL)) with(filter(scen, method == "main", area == a, season == "JJAS", diel == d),
+  cat(sprintf("%s%s, Jun-Sep, main flux, %s: %.1f Gg CH4 (95%% interval %.1f-%.1f)\n",
+              if (a == HEADLINE_AREA && d == HEADLINE_DIEL) "MAIN ESTIMATE: " else "",
+              AREA_LABEL[a], DIEL_LABEL[d], point, lo, hi)))
 
 scen |>
   mutate(vs_main = point / main$point) |>
@@ -525,7 +531,7 @@ scen |>
 ### Headline statistics for each area definition
 
 The same statistics for the mapped extent (P ≥ 0.5) and for ΣP, all for the
-main flux version, Jun–Sep, night flux = 0. *Flux per m²* is the
+main flux version, Jun–Sep, 24 h. *Flux per m²* is the
 area-weighted mean flux per m² of wetland over Jun–Sep,
 $\bar F = E / (A \cdot 122\,\text{d})$. It is the number compared with
 UpCH4's flux per m² in step 3. Ecoregion fluxes are the same under both area
@@ -534,7 +540,7 @@ is spread among ecoregions. Intervals are the 95% bootstrap interval (flux
 uncertainty only; the areas are fixed numbers).
 
 ```{r area-stats}
-H_main <- H[, "JJAS", "day"]
+H_main <- H[, "JJAS", HEADLINE_DIEL]
 eco_draws_of <- \(A) to_Gg(F_boot$main, matrix(A * H_main, N_BOOT, nrow(area_eco), byrow = TRUE), 1)
 flux_m2 <- \(E_Gg, A) E_Gg * 1e12 / (sum(A) * SEASON_MAIN_DAYS)          # mg m-2 d-1 of wetland
 
@@ -558,27 +564,27 @@ area_stats |>
   select(-area) |>
   kable(digits = c(0, 3, 1, 1, 1, 1, 1, 1, 3, 2, 3, 3, 3),
         col.names = c("area", "M ha", "Gg", "lo", "hi", "flux per m² (mg m⁻² d⁻¹)", "lo", "hi",
-                      "mmol m⁻² h⁻¹ (daytime)", "g CH4 m⁻² per Jun–Sep", "unsampled: area share",
+                      "mmol m⁻² h⁻¹ (chamber, daytime)", "g CH4 m⁻² per Jun–Sep", "unsampled: area share",
                       "unsampled: Gg share", "unsampled: variance share"),
-        caption = "Statewide Jun–Sep CH4 by area definition (main flux, night = 0)")
+        caption = sprintf("Statewide Jun–Sep CH4 by area definition (main flux, %s)", DIEL_LABEL[HEADLINE_DIEL]))
 ```
 
 One change at a time from the main estimate (headline area). The other
 area definitions appear as changes:
 
 ```{r one-at-a-time, fig.height=4.5}
-one <- \(m = "main", a = HEADLINE_AREA, s = "JJAS", d = "day")
+one <- \(m = "main", a = HEADLINE_AREA, s = "JJAS", d = HEADLINE_DIEL)
   filter(scen, method == m, area == a, season == s, diel == d)
 area_change_lbl <- c(sumP = "area: ΣP (expected area)", p50 = "area: P ≥ 0.5 (mapped extent)",
                      sumP_p10 = "area: ΣP with P < 0.10 set to 0",
                      sumP_corr = "area: ΣP test-corrected (upper)")
 oat <- bind_rows(
-  main |> mutate(label = sprintf("main: %s, Jun–Sep, own-site flux, night = 0", AREA_LABEL[HEADLINE_AREA])),
+  main |> mutate(label = sprintf("main: %s, Jun–Sep, own-site flux, %s", AREA_LABEL[HEADLINE_AREA], DIEL_LABEL[HEADLINE_DIEL])),
   one(m = "neighbor") |> mutate(label = "unsampled = neighbor"),
   one(m = "blup") |> mutate(label = "BLUP shrinkage"),
   map_dfr(setdiff(names(area_change_lbl), HEADLINE_AREA), \(a) one(a = a) |> mutate(label = area_change_lbl[a])),
   one(s = "MJJASO") |> mutate(label = "season: May–Oct"),
-  one(d = "24h") |> mutate(label = "diel: night = day (24 h)")
+  one(d = setdiff(DIEL, HEADLINE_DIEL)) |> mutate(label = paste("diel:", DIEL_LABEL[setdiff(DIEL, HEADLINE_DIEL)]))
 ) |> mutate(vs_main = point / main$point, label = factor(label, levels = rev(label)))
 
 oat |> select(label, point, lo, hi, vs_main) |>
@@ -611,7 +617,7 @@ by_eco <- imap_dfr(AREA_COL, \(col, a) {
 for (a in names(AREA_COL)) {
   by_eco |> filter(area == a) |> select(-area) |>
     kable(digits = c(0, 0, 1, 1, 2, 2, 2, 3),
-          caption = sprintf("By ecoregion, %s (Jun–Sep, night = 0, main flux)", AREA_LABEL[a])) |>
+          caption = sprintf("By ecoregion, %s (Jun–Sep, %s, main flux)", AREA_LABEL[a], DIEL_LABEL[HEADLINE_DIEL])) |>
     cat(sep = "\n")
   cat("\n\n")
 }
@@ -705,7 +711,8 @@ write.csv(mutate(area_eco, A_sumP_corr = unname(A_corr_point)),
           file.path(OUT_DIR, "wetland_area_ecoregion.csv"), row.names = FALSE)
 saveRDS(list(F_boot = F_boot, F_point = F_point, area_eco = area_eco, seasons = seasons, H = H,
              r_boot = r_boot, nbr = nbr, n_boot = N_BOOT,
-             headline_area = HEADLINE_AREA, area_label = AREA_LABEL, area_col = AREA_COL),
+             headline_area = HEADLINE_AREA, area_label = AREA_LABEL, area_col = AREA_COL,
+             headline_diel = HEADLINE_DIEL, diel_label = DIEL_LABEL),
         file.path(OUT_DIR, "ch4_upscale_boot.rds"))
 ```
 

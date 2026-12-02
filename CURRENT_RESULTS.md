@@ -1,9 +1,9 @@
 # Current results
 
-Status of the GHG flux modeling as of 2026-12-01. Project setup, data and
+Status of the GHG flux modeling as of 2026-12-02. Project setup, data and
 workflow are in `README.md`. This file covers only what the analyses found.
 Sections 1–4 come from renders on 2026-11-25. The upscaling (section 0) comes from
-renders of `GHG_Upscale_CH4.qmd` and `GHG_UpCH4_Compare.qmd` on 2026-12-01,
+renders of `GHG_Upscale_CH4.qmd` and `GHG_UpCH4_Compare.qmd` on 2026-12-02,
 from `GHG_Upscale_Area.R` (SLURM job 815578). Re-render a notebook to
 update its numbers.
 
@@ -36,8 +36,11 @@ The design and its reasons are in `README.md` ("CH4 upscaling"). In short:
 ecoregion arithmetic mean flux from a hierarchical bootstrap (sites, then
 visits) × wetland area from the calibrated 1 m p027 map × Jun–Sep
 flux-hours.
-* **Nighttime flux is 0** (chambers were daytime only), so each day counts its
-  day length, a Jun–Sep mean of 14.0–14.3 h by ecoregion, not 24 h.
+* **Diel (since 2026-12-02): full 24 h.** Chambers were daytime only; the
+  daytime flux is applied to the whole day (night = day), following reviewer
+  feedback. The earlier main case, night flux = 0 (each day counts its day
+  length, a Jun–Sep mean of 14.0–14.3 h by ecoregion), is now the
+  lower-bound sensitivity and gives 0.59× the 24 h totals.
 * Flux outside the season is 0.
 * Only vegetated freshwater wetland counts (NWI water, pond and
   estuarine/marine pixels excluded).
@@ -46,20 +49,21 @@ flux-hours.
   WAD2M grid, which has to estimate a wetland fraction per cell. ΣP (expected
   area) is reported alongside, with the same statistics.
 
-**Main estimate: 179 Gg CH4 over Jun–Sep (95% bootstrap interval 101–278),
-on 1.02 M ha of mapped wetland.** With ΣP it is 235 Gg (134–361). With night
-flux = day flux (24 h) it would be 303 Gg (ΣP: 396).
+**Main estimate: 303 Gg CH4 over Jun–Sep (95% bootstrap interval 170–469),
+on 1.02 M ha of mapped wetland, with 24 h flux.** With ΣP it is 396 Gg
+(226–609). With night flux = 0 (the earlier main case) it would be 179 Gg
+(101–278; ΣP: 235).
 
-### Headline statistics (Jun–Sep, main flux, night = 0)
+### Headline statistics (Jun–Sep, main flux, 24 h)
 
 | | P ≥ 0.5 (headline) | ΣP |
 |---|---|---|
 | wetland area | 1.017 M ha | 1.305 M ha |
-| total CH4 | 179 Gg (101–278) | 235 Gg (134–361) |
-| flux per m² wetland | 145 mg m⁻² d⁻¹ (81–224) | 147 (84–227) |
-| area-weighted daytime flux | 0.635 mmol m⁻² h⁻¹ | 0.646 |
-| areal emission per season | 17.7 g CH4 m⁻² | 18.0 |
-| unsampled ecoregions: share of area / CH4 / bootstrap variance | 9.4% / 11.6% / 2.9% | 9.7% / 11.8% / 3.1% |
+| total CH4 | 303 Gg (170–469) | 396 Gg (226–609) |
+| flux per m² wetland | 244 mg m⁻² d⁻¹ (137–378) | 249 (142–382) |
+| area-weighted chamber (daytime) flux | 0.635 mmol m⁻² h⁻¹ | 0.646 |
+| areal emission per season | 29.8 g CH4 m⁻² | 30.4 |
+| unsampled ecoregions: share of area / CH4 / bootstrap variance | 9.4% / 11.7% / 3.0% | 9.7% / 11.9% / 3.2% |
 
 Ecoregion fluxes don't depend on the area definition, so flux per m² differs
 only through how each definition spreads area among ecoregions. The two
@@ -96,33 +100,33 @@ uncertainty only (the areas are fixed numbers).
   of the difference lies.
 * The 5 unsampled ecoregions hold 9.4% of the P ≥ 0.5 area (9.7% of ΣP).
 
-### CH4 by ecoregion (main flux, Jun–Sep)
+### CH4 by ecoregion (main flux, Jun–Sep, 24 h)
 
 | ecoregion | flux (mg m⁻² d⁻¹) | P ≥ 0.5 (k ha) | Gg | share | ΣP (k ha) | Gg |
 |---|---|---|---|---|---|---|
-| Northeastern Highlands | 208 | 290 | 74 | 41% | 365 | 92 |
-| Eastern Great Lakes Lowlands | 64 | 425 | 33 | 19% | 517 | 41 |
-| Northern Allegheny Plateau | 165 | 137 | 28 | 15% | 202 | 41 |
-| Northeastern Coastal Zone | 285 | 69 | 24 | 13% | 96 | 33 |
-| 5 unsampled (grand mean) | 179 | 96 | 21 | 12% | 127 | 28 |
+| Northeastern Highlands | 350 | 290 | 124 | 41% | 365 | 155 |
+| Eastern Great Lakes Lowlands | 108 | 425 | 56 | 19% | 517 | 68 |
+| Northern Allegheny Plateau | 280 | 137 | 47 | 15% | 202 | 69 |
+| Northeastern Coastal Zone | 483 | 69 | 41 | 13% | 96 | 56 |
+| 5 unsampled (grand mean) | 305 | 96 | 36 | 12% | 127 | 47 |
 
 Neighbor assignments (longest shared border): Erie Drift Plain → Eastern
 Great Lakes Lowlands. North Central Appalachians → Northern Allegheny
 Plateau. Ridge and Valley, Northern Piedmont and Atlantic Coastal Pine Barrens
 → Northeastern Coastal Zone.
 
-### Sensitivity (P ≥ 0.5, Jun–Sep, night = 0 unless noted, one change at a time)
+### Sensitivity (P ≥ 0.5, Jun–Sep, 24 h unless noted, one change at a time)
 
 | change | Gg | × main |
 |---|---|---|
-| unsampled = neighbor flux | 184 | 1.02 |
-| BLUP shrinkage | 224 | 1.25 |
-| area: ΣP | 235 | 1.31 |
-| area: ΣP with P < 0.10 set to 0 | 207 | 1.15 |
-| area: ΣP test-corrected (upper) | 261 | 1.45 |
-| season May–Oct | 227 | 1.26 |
-| diel: night = day (24 h) | 303 | 1.69 |
-| wetland type reweighting (diagnostic) | 192 | 1.07 |
+| unsampled = neighbor flux | 310 | 1.02 |
+| BLUP shrinkage | 379 | 1.25 |
+| area: ΣP | 396 | 1.31 |
+| area: ΣP with P < 0.10 set to 0 | 350 | 1.16 |
+| area: ΣP test-corrected (upper) | 440 | 1.45 |
+| season May–Oct | 393 | 1.30 |
+| diel: daylight only (night = 0) | 179 | 0.59 |
+| wetland type reweighting (diagnostic) | 323 | 1.07 |
 
 * **BLUP raises the total.** On the arithmetic scale, between-ecoregion
   variance estimates as 0, so shrinkage pools every ecoregion to the
@@ -139,30 +143,31 @@ Plateau. Ridge and Valley, Northern Piedmont and Atlantic Coastal Pine Barrens
 
 | | ours, P ≥ 0.5 | ours, ΣP | UpCH4 (2001–2018) | ratio, P ≥ 0.5 | ratio, ΣP |
 |---|---|---|---|---|---|
-| Jun–Sep total | 179 Gg (101–278) | 235 Gg (134–361) | 63 Gg (54–73 across years) | 2.8 (1.6–4.4) | 3.7 |
-| Jun–Sep, 24 h | 303 | 396 | 63 | 4.8 | 6.2 |
-| annual (ours winter = 0) | 179; May–Oct 227 | 235; May–Oct 297 | 106 Gg (94–113) | 1.7; 2.1 | 2.2; 2.8 |
+| Jun–Sep total (24 h) | 303 Gg (170–469) | 396 Gg (226–609) | 63 Gg (54–73 across years) | 4.8 (2.7–7.4) | 6.2 |
+| Jun–Sep, daylight only (night = 0) | 179 | 235 | 63 | 2.8 | 3.7 |
+| annual (ours winter = 0) | 303; May–Oct 393 | 396; May–Oct 514 | 106 Gg (94–113) | 2.9; 3.7 | 3.7; 4.8 |
 | wetland area | 1.02 M ha | 1.31 M ha | 0.56 M ha (WAD2M) | 1.8 | 2.3 |
-| Jun–Sep flux per m² wetland | 145 (81–224) mg m⁻² d⁻¹ | 147 (84–227) | 92 | 1.57 (0.88–2.42) | 1.59 |
+| Jun–Sep flux per m² wetland | 244 (137–378) mg m⁻² d⁻¹ | 249 (142–382) | 92 | 2.64 (1.48–4.09) | 2.69 |
 
-* **With P ≥ 0.5, the gap splits about evenly**: area share of the log gap =
-  0.57 (ΣP 0.64). The flux-per-m² ratio barely changes with the area
-  definition; what changes is the area ratio (1.8 vs. 2.3). The flux ratio's
-  bootstrap interval includes 1. Across the 12 Jun–Sep night-zero scenarios,
-  ours is 2.8–5.0× UpCH4; the P ≥ 0.5 headline is the low end.
+* **With 24 h flux, flux per m² is now the larger part of the gap**: area
+  share of the log gap = 0.38 for P ≥ 0.5 (ΣP 0.46; it was 0.57 / 0.64 with
+  night = 0). The flux-per-m² ratio's bootstrap interval (1.48–4.09) no
+  longer includes 1. Across the 12 Jun–Sep 24 h scenarios, ours is
+  303–539 Gg, 4.8–8.5× UpCH4; the P ≥ 0.5 headline is the low end.
 * UpCH4 puts 22% of NY's annual CH4 in Nov–Apr. Our winter-zero annual
   figure leaves that out.
-* **By ecoregion (P ≥ 0.5):**
-  * Eastern Great Lakes Lowlands: flux per m² is *below* UpCH4's (0.61×), so
-    its whole gap (1.6×) is wetland area (2.5×).
-  * Northeastern Highlands: area is close to WAD2M (1.17×), so its gap (2.8×)
-    is mostly flux per m² (2.4×).
+* **By ecoregion (P ≥ 0.5, 24 h):**
+  * Eastern Great Lakes Lowlands: flux per m² matches UpCH4's (1.03×), so
+    its whole gap (2.6×) is wetland area (2.5×).
+  * Northeastern Highlands: area is close to WAD2M (1.17×), so its gap (4.7×)
+    is mostly flux per m² (4.0×).
   * Northern Allegheny Plateau and Northeastern Coastal Zone: area 1.5–2.1×,
-    flux per m² 2.4–2.6×.
-* **Our median visit is below UpCH4; our mean is above it.** At the same
-  cell and calendar month, with night = 0 (day length 11.7–15.5 h per visit),
-  the medians are 49 (ours) and 90 (UpCH4) mg m⁻² d⁻¹, and the means 178
-  and 75. The flux gap comes from the heavy upper tail of the chamber data.
+    flux per m² 4.1–4.5×.
+* **Our median visit is close to UpCH4; our mean is 4× it.** At the same
+  cell and calendar month, with 24 h flux, the medians are 81 (ours) and 90
+  (UpCH4) mg m⁻² d⁻¹, and the means 302 and 75; 57% of visits are above
+  UpCH4's cell value. The flux gap comes from the heavy upper tail of the
+  chamber data. (With night = 0 the medians were 49 vs. 90.)
 
 ### Where our map and WAD2M disagree (`GHG_UpCH4_Compare.qmd` §4)
 
@@ -214,8 +219,9 @@ independent reference. 219 cells at least half in NY.
   * chamber vs. eddy covariance footprint
   * UpCH4 having few training towers in northeastern forested wetlands
   * WAD2M missing small and forested wetlands
-  * Night = 0 is a lower bound on the diel cycle, and night = day the upper
-    bound.
+  * The diel cycle: 24 h (night = day, main) is an upper bound if CH4 flux
+    drops at night, and night = 0 the lower bound. No nighttime chamber
+    data constrain where between them NY wetlands sit.
 
 ## 1. Choosing the upscaling model (`GHG_Model_SiteMeans.qmd`)
 
@@ -331,7 +337,7 @@ permutations). Results are still to be added.
 
 * **Upscaling, still to do:**
   * Decide whether to report a cold-season share next to the winter-zero
-    annual total. The diel correction (night = 0) is applied.
+    annual total. Diel: the 24 h assumption is applied (2026-12-02); night = 0 is the lower-bound sensitivity.
   * Check with Level IV ecoregions whether the neighbor assignments make
     sense.
   * Check whether the wetland our map finds outside NWI (0.45 M ha at
